@@ -1,7 +1,8 @@
-fastapi==0.115.6
+fastapi==0.170.6
+starlette==1.11.2
 uvicorn[standard]==0.34.0
-jinja2==3.1.4
-python-multipart==0.0.20
+jinja2==3.1.6
+python-multipart==0.0.37
 sqlalchemy==2.0.36
 pydantic==2.10.4
 # WeasyPrint war auf macOS+PyInstaller durch GObject/Pango-Konflikte
@@ -9,7 +10,9 @@ pydantic==2.10.4
 # keine System-C-Libs, garantiert stabil.
 playwright==1.49.0
 factur-x==3.5
-lxml==5.3.0
+lxml==6.2.1
+# XSLT 2.0 für die offiziellen EN-16931-Regeln, lxml kann nur 1.0
+saxonche==13.1.1
 python-dateutil==2.9.0.post0
 pymupdf==1.25.1
 segno==1.6.1

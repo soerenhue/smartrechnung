@@ -8,6 +8,8 @@
      Rechnungsformular aus dem Dropdown - alle Felder sind dann schon
      ausgefuellt.</p>
 
+  <p><a class="btn" href="/kunden/neu">+ Neuer Kunde</a></p>
+
   {% if customers_list %}
   <table>
     <thead><tr>
@@ -18,14 +20,16 @@
     {% for c in customers_list %}
       <tr>
         <td><strong>{{ c.display_name }}</strong>
+          {% if c.is_default %}<br><span class="ok">Standard-Empfänger</span>{% endif %}
           {% if c.email %}<br><span class="muted">{{ c.email }}</span>{% endif %}
         </td>
-        <td>{{ c.street }}<br><span class="muted">{{ c.postcode }} {{ c.city }}
+        <td>{% for zeile in c.address_lines %}{{ zeile }}<br>{% endfor %}<span class="muted">{{ c.postcode }} {{ c.city }}
           {% if c.country and c.country != 'DE' %}, {{ c.country }}{% endif %}
         </span></td>
         <td>{{ c.tax_id or '-' }}</td>
         <td class="right">{{ c.use_count }}x</td>
         <td>
+          <a class="btn btn-secondary" href="/kunden/{{ c.id }}/bearbeiten">Bearbeiten</a>
           <form method="post" action="/kunden/{{ c.id }}/löschen" style="display:inline"
                 onsubmit="return confirm('Kunden löschen? Rechnungen an diesen Kunden bleiben erhalten.')">
             <button class="btn btn-secondary" style="color:#dc2626" type="submit">Löschen</button>

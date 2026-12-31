@@ -1,0 +1,53 @@
+name: macOS-Build neu versuchen
+
+# GitHub hat zeitweise keinen freien macOS-Rechner und bricht den Job nach etwa
+# 15 Minuten ab, ohne ihn zu starten. Dieser Workflow startet dann nur den
+# macOS-Job neu, höchstens fünfmal. Ein echter Fehler beim Bauen wird nicht
+# wiederholt. Die Datei wirkt nur auf dem Standard-Branch (main).
+
+on:
+  workflow_run:
+    workflows: ["Build Desktop-App"]
+    types: [completed]
+
+permissions:
+  actions: write
+
+concurrency:
+  group: mac-neu-${{ github.event.workflow_run.id }}
+
+jobs:
+  neu-versuchen:
+    # Nur nach dem ersten Lauf, die weiteren Versuche macht die Schleife unten
+    if: github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Warten und macOS-Job neu starten
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LAUF: repos/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id }}
+          JOBS: repos/${{ github.repository }}/actions/jobs
+          VERSUCHE: 5
+          PAUSE: 1800
+          TAKT: 60
+        run: |
+          # Ausgabe: Job-ID, Ergebnis, Zahl der ausgeführten Schritte
+          mac_job() {
+            gh api "$LAUF/jobs" --jq '.jobs[] | select(.name | contains("macos")) | "\(.id) \(.conclusion) \(.steps | length)"'
+          }
+          for versuch in $(seq 1 "$VERSUCHE"); do
+            read -r id ergebnis schritte <<< "$(mac_job)"
+            if [ -z "$id" ]; then echo "Kein macOS-Job gefunden."; exit 1; fi
+            if [ "$ergebnis" = "success" ]; then echo "macOS-Build ist fertig."; exit 0; fi
+            if [ "$schritte" != "0" ]; then echo "macOS-Job ist beim Bauen gescheitert, kein neuer Versuch."; exit 1; fi
+            echo "Versuch $versuch von $VERSUCHE in $((PAUSE / 60)) Minuten"
+            sleep "$PAUSE"
+            gh api -X POST "$JOBS/$id/rerun"
+            sleep "$TAKT"
+            until [ "$(gh api "$LAUF" --jq .status)" = "completed" ]; do sleep "$TAKT"; done
+          done
+          read -r id ergebnis schritte <<< "$(mac_job)"
+          echo "Letztes Ergebnis: $ergebnis"
+          [ "$ergebnis" = "success" ]

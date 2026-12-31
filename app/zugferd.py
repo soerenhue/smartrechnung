@@ -15,7 +15,126 @@ from xml.sax.saxutils import escape
 
 from facturx import generate_from_binary
 
+from .adresse import zusatzzeilen, zustellzeile
 from .models import Invoice
+from .steuer import steuergruppen
+
+
+def _category(inv: Invoice, rate: Decimal) -> str:
+    """Steuerkategorie nach EN 16931 / UNCL5305: S = Steuersatz über 0 %,
+    Z = Nullsatz, E = steuerbefreit, AE = Reverse Charge."""
+    if inv.tax_regime in ("small_business", "vat_exempt"):
+        return "E"
+    if inv.reverse_charge:
+        return "AE"
+    return "S" if Decimal(rate) > 0 else "Z"
+
+
+def _exemption_reason(inv: Invoice, rate: Decimal) -> str:
+    """Begründung (BT-120), Pflicht bei Befreiung und Reverse Charge."""
+    kategorie = _category(inv, rate)
+    if kategorie == "AE":
+        text = "Reverse Charge - Steuerschuld geht auf den Leistungsempfänger über"
+    elif kategorie == "E" and inv.tax_regime == "small_business":
+        text = "Kleinunternehmerregelung nach § 19 UStG"
+    elif kategorie == "E":
+        text = "Umsatzsteuerbefreit"
+    else:
+        return ""
+    return f"<ram:ExemptionReason>{text}</ram:ExemptionReason>"
+
+
+def _tax_registrations(inv: Invoice) -> str:
+    """USt-IdNr. (BT-31) und Steuernummer (BT-32), nur soweit vorhanden."""
+    return "".join(
+        f'<ram:SpecifiedTaxRegistration><ram:ID schemeID="{art}">{escape(nr)}</ram:ID></ram:SpecifiedTaxRegistration>'
+        for art, nr in (("VA", inv.seller_tax_id), ("FC", inv.seller_tax_number)) if nr)
+
+
+def _seller_id(inv: Invoice) -> str:
+    """Kennung des Verkäufers (BT-29). Ohne USt-IdNr. verlangt BR-CO-26 eine andere."""
+    if inv.seller_tax_id or not inv.seller_tax_number:
+        return ""
+    return f"<ram:ID>{escape(inv.seller_tax_number)}</ram:ID>"
+
+
+def _seller_legal(inv: Invoice) -> str:
+    """Rechtliche Angaben (BT-33) und Registernummer (BT-30) des Verkäufers."""
+    xml = ""
+    if inv.seller_legal:
+        text = ", ".join(f"{k}: {v}" for k, v in inv.seller_legal)
+        xml += f"<ram:Description>{escape(text)}</ram:Description>"
+    if inv.seller_register_number:
+        xml += ("<ram:SpecifiedLegalOrganization>"
+                f"<ram:ID>{escape(inv.seller_register_number)}</ram:ID></ram:SpecifiedLegalOrganization>")
+    return xml
+
+
+def _seller_contact(inv: Invoice) -> str:
+    """Ansprechpartner (BG-6) mit Name, Telefon und E-Mail. Für Telefax gibt es kein Feld."""
+    if not (inv.seller_contact or inv.seller_phone):
+        return ""
+    xml = ""
+    if inv.seller_contact:
+        xml += f"<ram:PersonName>{escape(inv.seller_contact)}</ram:PersonName>"
+    if inv.seller_phone:
+        xml += ("<ram:TelephoneUniversalCommunication><ram:CompleteNumber>"
+                f"{escape(inv.seller_phone)}</ram:CompleteNumber></ram:TelephoneUniversalCommunication>")
+    if inv.seller_email:
+        xml += ("<ram:EmailURIUniversalCommunication><ram:URIID>"
+                f"{escape(inv.seller_email)}</ram:URIID></ram:EmailURIUniversalCommunication>")
+    return f"<ram:DefinedTradeContact>{xml}</ram:DefinedTradeContact>"
+
+
+def _payment_means(inv: Invoice) -> str:
+    """Überweisung (BG-16). Ohne IBAN entfällt der Block, leer wäre er ungültig (BR-50)."""
+    iban = (inv.seller_iban or "").replace(" ", "")
+    if not iban:
+        return ""
+    bic = (f"<ram:PayeeSpecifiedCreditorFinancialInstitution><ram:BICID>{escape(inv.seller_bic)}</ram:BICID>"
+           "</ram:PayeeSpecifiedCreditorFinancialInstitution>") if inv.seller_bic else ""
+    return ("<ram:SpecifiedTradeSettlementPaymentMeans><ram:TypeCode>58</ram:TypeCode>"
+            f"<ram:PayeePartyCreditorFinancialAccount><ram:IBANID>{escape(iban)}</ram:IBANID>"
+            f"</ram:PayeePartyCreditorFinancialAccount>{bic}</ram:SpecifiedTradeSettlementPaymentMeans>")
+
+
+def _delivery_date(inv: Invoice) -> str:
+    """Leistungsdatum (BT-72), entfällt bei einem Leistungszeitraum."""
+    if inv.delivery_end:
+        return ""
+    return ('<ram:ActualDeliverySupplyChainEvent><ram:OccurrenceDateTime>'
+            f'<udt:DateTimeString format="102">{_date(inv.delivery_date)}</udt:DateTimeString>'
+            '</ram:OccurrenceDateTime></ram:ActualDeliverySupplyChainEvent>')
+
+
+def _billing_period(inv: Invoice) -> str:
+    """Leistungszeitraum (BG-14 mit BT-73 und BT-74)."""
+    if not inv.delivery_end:
+        return ""
+    return "<ram:BillingSpecifiedPeriod>" + "".join(
+        f'<ram:{tag}><udt:DateTimeString format="102">{_date(tag_datum)}</udt:DateTimeString></ram:{tag}>'
+        for tag, tag_datum in (("StartDateTime", inv.delivery_date), ("EndDateTime", inv.delivery_end))
+    ) + "</ram:BillingSpecifiedPeriod>"
+
+
+def _product(description: str) -> str:
+    """Erste Zeile als Artikelname (BT-153), der Rest als Beschreibung (BT-154)."""
+    name, _, rest = description.strip().partition("\n")
+    xml = f"<ram:Name>{escape(name.strip())}</ram:Name>"
+    if rest.strip():
+        xml += f"<ram:Description>{escape(rest.strip())}</ram:Description>"
+    return xml
+
+
+def _buyer_lines(inv: Invoice) -> str:
+    """Adresszeilen BT-50, BT-51 und BT-163. EN 16931 kennt nur drei, deshalb
+    stehen ab der zweiten Zusatzzeile alle weiteren gemeinsam in der dritten."""
+    zusatz = zusatzzeilen(inv.buyer_extra)
+    zeilen = [zustellzeile(inv.buyer_street, inv.buyer_pobox), *zusatz[:1]]
+    if zusatz[1:]:
+        zeilen.append(", ".join(zusatz[1:]))
+    return "".join(f"<ram:{tag}>{escape(z)}</ram:{tag}>"
+                   for tag, z in zip(("LineOne", "LineTwo", "LineThree"), zeilen))
 
 
 def _fmt(d: Decimal) -> str:
@@ -34,35 +153,15 @@ def build_xml(inv: Invoice) -> bytes:
     """Baut eine CII-XML (Cross Industry Invoice, UN/CEFACT) im ZUGFeRD-Profil
     EN 16931. factur-x akzeptiert dieses XML und bettet es als 'factur-x.xml' ein."""
 
-    # Steuer-Kategorie-Code nach EN 16931 / UNCL5305:
-    #   S = Standardsatz, Z = Nullsatz Innerstaatlich, E = steuerbefreit,
-    #   AE = Reverse-Charge, K = innergemeinschaftliche Lieferung, G = Export
-    tax_regime = getattr(inv, "tax_regime", "regular")
-    reverse_charge = getattr(inv, "reverse_charge", False)
-    if tax_regime == "small_business":
-        category_code = "E"  # steuerbefreit (§ 19 UStG)
-    elif tax_regime == "vat_exempt":
-        category_code = "E"
-    elif reverse_charge:
-        category_code = "AE"
-    else:
-        category_code = "S"
-
     items_xml = []
-    tax_groups: dict[str, dict] = {}
     for i, it in enumerate(inv.items, start=1):
-        rate_key = _fmt(it.tax_rate)
-        grp = tax_groups.setdefault(rate_key, {"rate": it.tax_rate, "basis": Decimal("0"), "tax": Decimal("0")})
-        grp["basis"] += it.net_amount
-        grp["tax"] += it.tax_amount
-
         items_xml.append(f"""
   <ram:IncludedSupplyChainTradeLineItem>
     <ram:AssociatedDocumentLineDocument>
       <ram:LineID>{i}</ram:LineID>
     </ram:AssociatedDocumentLineDocument>
     <ram:SpecifiedTradeProduct>
-      <ram:Name>{escape(it.description)}</ram:Name>
+      {_product(it.description)}
     </ram:SpecifiedTradeProduct>
     <ram:SpecifiedLineTradeAgreement>
       <ram:NetPriceProductTradePrice>
@@ -75,7 +174,7 @@ def build_xml(inv: Invoice) -> bytes:
     <ram:SpecifiedLineTradeSettlement>
       <ram:ApplicableTradeTax>
         <ram:TypeCode>VAT</ram:TypeCode>
-        <ram:CategoryCode>{category_code}</ram:CategoryCode>
+        <ram:CategoryCode>{_category(inv, it.tax_rate)}</ram:CategoryCode>
         <ram:RateApplicablePercent>{_fmt(it.tax_rate)}</ram:RateApplicablePercent>
       </ram:ApplicableTradeTax>
       <ram:SpecifiedTradeSettlementLineMonetarySummation>
@@ -84,32 +183,23 @@ def build_xml(inv: Invoice) -> bytes:
     </ram:SpecifiedLineTradeSettlement>
   </ram:IncludedSupplyChainTradeLineItem>""")
 
-    # Pflichthinweis (ExemptionReason) bei nicht-regulaerer Besteuerung
-    exemption_reason = ""
-    if category_code == "E" and tax_regime == "small_business":
-        exemption_reason = ("<ram:ExemptionReasonCode>VATEX-EU-132</ram:ExemptionReasonCode>"
-                            "<ram:ExemptionReason>Kleinunternehmerregelung nach § 19 UStG</ram:ExemptionReason>")
-    elif category_code == "E":
-        exemption_reason = "<ram:ExemptionReason>Umsatzsteuerbefreit</ram:ExemptionReason>"
-    elif category_code == "AE":
-        exemption_reason = "<ram:ExemptionReason>Reverse Charge - Steuerschuld geht auf den Leistungsempfaenger ueber</ram:ExemptionReason>"
-
+    # Die Reihenfolge der Elemente gibt das Schema vor
     tax_xml = []
-    for rate_key, grp in sorted(tax_groups.items()):
+    for grp in steuergruppen(inv.items):
         tax_xml.append(f"""
       <ram:ApplicableTradeTax>
-        <ram:CalculatedAmount>{_fmt(grp['tax'])}</ram:CalculatedAmount>
+        <ram:CalculatedAmount>{_fmt(grp.tax)}</ram:CalculatedAmount>
         <ram:TypeCode>VAT</ram:TypeCode>
-        <ram:BasisAmount>{_fmt(grp['basis'])}</ram:BasisAmount>
-        <ram:CategoryCode>{category_code}</ram:CategoryCode>
-        {exemption_reason}
-        <ram:RateApplicablePercent>{_fmt(grp['rate'])}</ram:RateApplicablePercent>
+        {_exemption_reason(inv, grp.rate)}
+        <ram:BasisAmount>{_fmt(grp.basis)}</ram:BasisAmount>
+        <ram:CategoryCode>{_category(inv, grp.rate)}</ram:CategoryCode>
+        <ram:RateApplicablePercent>{_fmt(grp.rate)}</ram:RateApplicablePercent>
       </ram:ApplicableTradeTax>""")
 
-    # BT-10 BuyerReference ist PFLICHT nach EN 16931 (Business Rule BR-DE-15).
+    # BT-10 BuyerReference ist nur bei XRechnung Pflicht (BR-DE-15), manche
+    # Prüfprogramme verlangen sie aber auch bei ZUGFeRD.
     # Wenn der Nutzer keine Referenz eingetragen hat, verwenden wir die
-    # Rechnungsnummer als Fallback - nie leer lassen, sonst ist die XML
-    # formal unvollständig und Validierer melden Fehler.
+    # Rechnungsnummer als Fallback - nie leer lassen.
     buyer_ref = inv.buyer_reference or inv.invoice_number
     cur = escape(inv.currency)
 
@@ -136,7 +226,10 @@ def build_xml(inv: Invoice) -> bytes:
     <ram:ApplicableHeaderTradeAgreement>
       <ram:BuyerReference>{escape(buyer_ref)}</ram:BuyerReference>
       <ram:SellerTradeParty>
+        {_seller_id(inv)}
         <ram:Name>{escape(inv.seller_name)}</ram:Name>
+        {_seller_legal(inv)}
+        {_seller_contact(inv)}
         <ram:PostalTradeAddress>
           <ram:PostcodeCode>{escape(inv.seller_postcode)}</ram:PostcodeCode>
           <ram:LineOne>{escape(inv.seller_street)}</ram:LineOne>
@@ -146,39 +239,25 @@ def build_xml(inv: Invoice) -> bytes:
         <ram:URIUniversalCommunication>
           <ram:URIID schemeID="EM">{escape(inv.seller_email)}</ram:URIID>
         </ram:URIUniversalCommunication>
-        <ram:SpecifiedTaxRegistration>
-          <ram:ID schemeID="VA">{escape(inv.seller_tax_id)}</ram:ID>
-        </ram:SpecifiedTaxRegistration>
-        {f'<ram:SpecifiedTaxRegistration><ram:ID schemeID="FC">{escape(inv.seller_tax_number)}</ram:ID></ram:SpecifiedTaxRegistration>' if inv.seller_tax_number else ''}
+        {_tax_registrations(inv)}
       </ram:SellerTradeParty>
       <ram:BuyerTradeParty>
         <ram:Name>{escape(inv.buyer_name)}</ram:Name>
         <ram:PostalTradeAddress>
           <ram:PostcodeCode>{escape(inv.buyer_postcode)}</ram:PostcodeCode>
-          <ram:LineOne>{escape(inv.buyer_street)}</ram:LineOne>
+          {_buyer_lines(inv)}
           <ram:CityName>{escape(inv.buyer_city)}</ram:CityName>
           <ram:CountryID>{escape(inv.buyer_country)}</ram:CountryID>
         </ram:PostalTradeAddress>
         {f'<ram:SpecifiedTaxRegistration><ram:ID schemeID="VA">{escape(inv.buyer_tax_id)}</ram:ID></ram:SpecifiedTaxRegistration>' if inv.buyer_tax_id else ''}
       </ram:BuyerTradeParty>
     </ram:ApplicableHeaderTradeAgreement>
-    <ram:ApplicableHeaderTradeDelivery>
-      <ram:ActualDeliverySupplyChainEvent>
-        <ram:OccurrenceDateTime>
-          <udt:DateTimeString format="102">{_date(inv.delivery_date)}</udt:DateTimeString>
-        </ram:OccurrenceDateTime>
-      </ram:ActualDeliverySupplyChainEvent>
-    </ram:ApplicableHeaderTradeDelivery>
+    <ram:ApplicableHeaderTradeDelivery>{_delivery_date(inv)}</ram:ApplicableHeaderTradeDelivery>
     <ram:ApplicableHeaderTradeSettlement>
       <ram:InvoiceCurrencyCode>{escape(inv.currency)}</ram:InvoiceCurrencyCode>
-      <ram:SpecifiedTradeSettlementPaymentMeans>
-        <ram:TypeCode>58</ram:TypeCode>
-        <ram:PayeePartyCreditorFinancialAccount>
-          <ram:IBANID>{escape(inv.seller_iban.replace(' ', ''))}</ram:IBANID>
-        </ram:PayeePartyCreditorFinancialAccount>
-        {f'<ram:PayeeSpecifiedCreditorFinancialInstitution><ram:BICID>{escape(inv.seller_bic)}</ram:BICID></ram:PayeeSpecifiedCreditorFinancialInstitution>' if inv.seller_bic else ''}
-      </ram:SpecifiedTradeSettlementPaymentMeans>
+      {_payment_means(inv)}
       {''.join(tax_xml)}
+      {_billing_period(inv)}
       <ram:SpecifiedTradePaymentTerms>
         <ram:Description>{escape(inv.payment_terms)}</ram:Description>
         <ram:DueDateDateTime>

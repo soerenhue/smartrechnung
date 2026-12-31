@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}Datenordner{% endblock %}
+{% block content %}
+<p><a href="/einstellungen">&larr; Einstellungen</a></p>
+<div class="card">
+  <h1>Datenordner</h1>
+  <p>Hier liegt alles, was SmartRechnung speichert: Datenbank, Originale aller Rechnungen,
+     Firmendaten und Vorlagen. Kopien zum Verschicken landen dagegen am
+     <strong>Speicherort</strong> der Firma.</p>
+  <p>Jetzt: <strong style="word-break:break-all">{{ jetzt }}</strong>
+     <span class="muted">({{ "%.1f"|format(groesse / 1000000)|replace(".", ",") }} MB)</span></p>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0">Daten umziehen</h2>
+  {% if fest %}
+  <p class="muted">Der Ordner ist über die Umgebungsvariable ERECHNUNG_DATA_DIR vorgegeben
+     und lässt sich hier nicht ändern.</p>
+  {% else %}
+  {% if fehler %}<p class="err" role="alert">{{ fehler }}</p>{% endif %}
+  <form method="post" action="/datenordner">
+    <label for="ziel">Neuer Ordner</label>
+    <input name="ziel" id="ziel" value="{{ ziel }}" placeholder="z.B. ~/Firma/SmartRechnung" required>
+    <p id="ziel_pruefung" role="status" aria-live="polite" style="margin:8px 0;overflow-wrap:anywhere"></p>
+    <p id="cloud_zeile" hidden><label><input type="checkbox" name="trotzdem" value="1" style="width:auto">
+       Ich möchte den Ordner trotzdem verwenden.</label></p>
+    {% if auswahl %}<button type="button" class="btn btn-secondary" onclick="ordnerWaehlen()">Ordner auswählen …</button>{% endif %}
+    <button class="btn" id="umziehen">Daten umziehen</button>
+  </form>
+  <ul class="muted">
+    <li>Die App kopiert alles und prüft jede Datei. Erst dann gilt der neue Ordner.</li>
+    <li>Danach musst du SmartRechnung neu starten.</li>
+    <li>Der alte Ordner bleibt als Sicherung stehen. Er wird nicht mehr aktualisiert.</li>
+    <li>Nicht geeignet sind Cloud-Ordner und Netzlaufwerke: Die Datenbank kann dort beschädigt werden.</li>
+  </ul>
+  <script>
+    const ziel = document.getElementById('ziel');
+    let zielLauf = 0, zielUhr = null;
+    async function pruefeZiel() {
+      const lauf = ++zielLauf, aus = document.getElementById('ziel_pruefung');
+      const zeile = document.getElementById('cloud_zeile');
+      if (!ziel.value.trim()) { aus.textContent = ''; zeile.hidden = true; ziel.setCustomValidity(''); return; }
+      try {
+        const d = await (await fetch('/datenordner/pruefung',
+          { method: 'POST', body: new URLSearchParams({ ziel: ziel.value }) })).json();
+        if (lauf !== zielLauf) return;  // inzwischen weitergetippt
+        aus.className = d.ok && !d.hinweis ? 'ok' : 'err';
+        aus.textContent = d.ok ? (d.hinweis || `Neuer Ort: ${d.ziel}`) : d.fehler;
+        zeile.hidden = !(d.ok && d.hinweis);
+        ziel.setCustomValidity(d.ok ? '' : d.fehler);
+      } catch (e) {}
+    }
+    ziel.addEventListener('input', () => { clearTimeout(zielUhr); zielUhr = setTimeout(pruefeZiel, 200); });
+    async function ordnerWaehlen() {
+      const d = await (await fetch('/datenordner/auswaehlen', { method: 'POST' })).json();
+      if (d.ordner) { ziel.value = d.ordner; pruefeZiel(); }
+    }
+    ziel.form.addEventListener('submit', () => {
+      const k = document.getElementById('umziehen');
+      k.classList.add('is-loading'); k.textContent = 'Daten werden kopiert …';
+    });
+    window.addEventListener('pageshow', pruefeZiel);
+  </script>
+  {% endif %}
+</div>
+{% endblock %}

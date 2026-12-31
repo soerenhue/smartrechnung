@@ -1,0 +1,49 @@
+<p id="iban_meldung" role="status" aria-live="polite" style="margin:8px 0"></p>
+<script>
+// Prüft die IBAN bei der Eingabe und trägt BIC und Bank ein. Die Prüfung läuft
+// in der App auf diesem Rechner, die IBAN geht nicht ins Internet.
+(() => {
+  const feld = n => document.querySelector(`[name=seller_${n}]`);
+  const iban = feld('iban'), bic = feld('bic'), bank = feld('bank');
+  const nummer = () => iban.value.replace(/\s/g, '').toUpperCase();
+  let lauf = 0, uhr = null, letzteBank = null;
+  async function pruefe(fertig) {
+    clearTimeout(uhr);
+    const dieser = ++lauf;
+    let d;
+    try {
+      d = await (await fetch('/iban-pruefung?' + new URLSearchParams({ iban: iban.value }))).json();
+    } catch (e) {
+      if (dieser === lauf) iban.setCustomValidity('');  // beim Speichern prüft die App erneut
+      return;
+    }
+    if (dieser !== lauf) return;  // inzwischen weitergetippt
+    const ziel = document.getElementById('iban_meldung');
+    iban.setCustomValidity(d.fehler);
+    if (d.fehler) {
+      // Beim Tippen ist die IBAN noch unvollständig, erst nach der Eingabe melden
+      ziel.className = 'err';
+      ziel.textContent = fertig || nummer().length >= 22 ? d.fehler : '';
+      return;
+    }
+    if (!nummer()) { ziel.textContent = ''; return; }
+    const kennung = nummer().slice(0, 2) + nummer().slice(4, 12);
+    const andereBank = letzteBank !== null && letzteBank !== kennung;
+    letzteBank = kennung;
+    // Andere Bank: alte Angaben passen nicht mehr. Sonst nur leere Felder füllen.
+    if (andereBank || !bic.value.trim()) bic.value = d.bic;
+    if (andereBank || !bank.value.trim()) bank.value = d.bank;
+    ziel.className = d.hinweis ? 'warn' : 'ok';
+    ziel.textContent = d.hinweis || ('✓ IBAN gültig' + (d.bank ? ` – ${d.bank}` : ''));
+  }
+  iban.addEventListener('input', () => {
+    // Sofort sperren: Speichern darf nicht schneller sein als die Prüfung
+    if (nummer()) iban.setCustomValidity('Die IBAN wird noch geprüft.');
+    else iban.setCustomValidity('');
+    clearTimeout(uhr);
+    uhr = setTimeout(() => pruefe(false), 200);
+  });
+  iban.addEventListener('change', () => pruefe(true));
+  pruefe(true);
+})();
+</script>

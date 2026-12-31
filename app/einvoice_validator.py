@@ -6,7 +6,8 @@ Prüft:
 - Alle EN-16931 Business Rules (BR-01..17 inkl. Pflichtfelder)
 - Konsistenzregeln (BR-CO-10..13: Netto+USt=Brutto, Summen stimmen)
 - Steuerkategorie-Regeln (BR-S, BR-Z, BR-E, BR-AE, BR-K, BR-G, BR-O)
-- Deutsche Zusatzregeln (BR-DE-01..27)
+- Einzelne deutsche Zusatzregeln (BR-DE), nur bei XRechnung
+- Pflichtangaben nach § 14 UStG
 - Code-Listen-Prüfung (ISO-3166 Land, ISO-4217 Währung, UNCL 5305 Steuer-Codes)
 - PDF/A-3 Konformität (für Hybrid-PDFs)
 
@@ -19,9 +20,14 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from typing import Optional
 
 from lxml import etree
+
+from .lastschrift import UEBERWEISUNG, lastschrift, zahlungsarten
+from .saxon_prozess import transformiere
+from .zeitraum_hinweis import abweichende_daten
 
 _NS_CII = {
     "rsm": "urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100",
@@ -77,31 +83,10 @@ _TAX_CATEGORIES = frozenset({
     "M",   # IPSI (Ceuta, Melilla)
     "B",   # Transferiert (reserviert)
 })
-# UN/CEFACT Rec 20 Mengeneinheiten (Auszug der häufigsten)
-_UNIT_CODES = frozenset({
-    "C62",  # Stück
-    "DAY",  # Tag
-    "HUR",  # Stunde
-    "KGM",  # Kilogramm
-    "KMT",  # Kilometer
-    "KWH",  # kWh
-    "LTR",  # Liter
-    "MIN",  # Minute
-    "MMT",  # Millimeter
-    "MTK",  # Quadratmeter
-    "MTQ",  # Kubikmeter
-    "MTR",  # Meter
-    "PCE",  # Piece
-    "SET",  # Set
-    "TNE",  # Tonne
-    "WEE",  # Woche
-    "MON",  # Monat
-    "ANN",  # Jahr
-    "H87",  # Piece (alternativ)
-    "EA",   # Each
-    "XPP",  # Packung
-    "NAR",  # Anzahl
-})
+def _ist_xrechnung(profil: str) -> bool:
+    """Die deutschen Regeln BR-DE gelten nur für XRechnung (Rechnungen an Behörden),
+    nicht für ZUGFeRD / Factur-X nach EN 16931."""
+    return "xrechnung" in profil.lower()
 
 
 @dataclass
@@ -253,7 +238,7 @@ def _validate_cii(root, rep: ValidationReport, pdf_a3: Optional[bool] = None) ->
     else:
         rep.ok("BR-CL-01", f"Währung: {currency} (ISO-4217 ✓)")
 
-    # --- BR-06 / BR-DE-21: Absender-Name (BT-27) ---
+    # --- BR-06: Absender-Name (BT-27) ---
     agr = f"{tx}/ram:ApplicableHeaderTradeAgreement"
     seller_name = _text(root, f"{agr}/ram:SellerTradeParty/ram:Name", ns)
     if not seller_name:
@@ -277,37 +262,46 @@ def _validate_cii(root, rep: ValidationReport, pdf_a3: Optional[bool] = None) ->
         else:
             rep.ok("BR-CL-14", f"Absender-Land: {country} (ISO-3166 ✓)")
 
-    # --- BR-DE-21/22/23: Absender-Straße, PLZ, Ort explizit prüfen ---
+    # --- Anschriften: § 14 UStG, PLZ und Ort zusätzlich BR-DE bei XRechnung ---
+    xrechnung = _ist_xrechnung(guideline)
+
+    def anschrift_fehlt(titel: str, br_de: str = "") -> None:
+        if xrechnung and br_de:
+            rep.error(br_de, titel, "Bei XRechnung ist diese Angabe Pflicht.")
+        else:
+            rep.warn("§ 14 UStG", titel, "Eine Rechnung muss die vollständige Anschrift enthalten. "
+                                         "Die Norm EN 16931 selbst verlangt dieses Feld nicht.")
+
     s_street = _text(root, f"{agr}/ram:SellerTradeParty/ram:PostalTradeAddress/ram:LineOne", ns)
     s_pc = _text(root, f"{agr}/ram:SellerTradeParty/ram:PostalTradeAddress/ram:PostcodeCode", ns)
     s_city = _text(root, f"{agr}/ram:SellerTradeParty/ram:PostalTradeAddress/ram:CityName", ns)
     if not s_street:
-        rep.error("BR-DE-21", "Absender-Straße (BT-35) fehlt")
+        anschrift_fehlt("Absender-Straße (BT-35) fehlt")
     if not s_pc:
-        rep.error("BR-DE-22", "Absender-PLZ (BT-38) fehlt")
+        anschrift_fehlt("Absender-PLZ (BT-38) fehlt", "BR-DE-4")
     if not s_city:
-        rep.error("BR-DE-23", "Absender-Ort (BT-37) fehlt")
+        anschrift_fehlt("Absender-Ort (BT-37) fehlt", "BR-DE-3")
 
-    # --- BR-DE-6/7: Absender-Kontakt (Telefon/E-Mail) ---
+    # --- BR-DE-6/7: Absender-Kontakt (Telefon/E-Mail), nur bei XRechnung Pflicht ---
     seller_email = _text(root, f"{agr}/ram:SellerTradeParty/ram:URIUniversalCommunication/ram:URIID", ns)
     seller_phone = _text(root, f"{agr}/ram:SellerTradeParty/ram:DefinedTradeContact/ram:TelephoneUniversalCommunication/ram:CompleteNumber", ns)
     if not seller_email and not seller_phone:
-        rep.warn("BR-DE-06/07", "Absender-Kontakt (BT-42/BT-43) fehlt",
-                 "Nach deutschen Regeln sollte mindestens Telefon oder E-Mail des "
-                 "Absenders in der Rechnung stehen.")
+        if xrechnung:
+            rep.error("BR-DE-6/7", "Absender-Kontakt (BT-42/BT-43) fehlt",
+                      "Bei XRechnung sind Telefon und E-Mail des Absenders Pflicht.")
     else:
-        rep.ok("BR-DE-06/07", f"Absender-Kontakt: {seller_email or seller_phone}")
+        rep.ok("BT-42/43", f"Absender-Kontakt: {seller_email or seller_phone}")
 
-    # --- BR-DE-27 / BR-21: Steuernummer / USt-IdNr des Absenders ---
+    # --- § 14 UStG: Steuernummer / USt-IdNr des Absenders ---
     vat_id = _text(root, f"{agr}/ram:SellerTradeParty/ram:SpecifiedTaxRegistration[ram:ID/@schemeID='VA']/ram:ID", ns)
     tax_no = _text(root, f"{agr}/ram:SellerTradeParty/ram:SpecifiedTaxRegistration[ram:ID/@schemeID='FC']/ram:ID", ns)
     if not vat_id and not tax_no:
-        rep.error("BR-DE-27", "Steuernummer oder USt-IdNr. fehlt",
+        rep.error("§ 14 UStG", "Steuernummer oder USt-IdNr. fehlt",
                   "§ 14 Abs. 4 Nr. 2 UStG: Pflichtangabe auf jeder Rechnung.")
     elif vat_id:
-        rep.ok("BR-DE-27", f"USt-IdNr.: {vat_id}")
+        rep.ok("§ 14 UStG", f"USt-IdNr.: {vat_id}")
     else:
-        rep.ok("BR-DE-27", f"Steuernummer: {tax_no}")
+        rep.ok("§ 14 UStG", f"Steuernummer: {tax_no}")
 
     # --- BR-07: Empfänger-Name (BT-44) ---
     buyer_name = _text(root, f"{agr}/ram:BuyerTradeParty/ram:Name", ns)
@@ -316,18 +310,13 @@ def _validate_cii(root, rep: ValidationReport, pdf_a3: Optional[bool] = None) ->
     else:
         rep.ok("BR-07", f"Empfänger: {buyer_name}")
 
-    # --- BR-DE-15 / BR-10: BuyerReference oder PurchaseOrderReference ---
+    # --- BR-DE-15: BuyerReference, nur bei XRechnung Pflicht ---
     buyer_ref = _text(root, f"{agr}/ram:BuyerReference", ns)
-    po_ref = _text(root, f"{agr}/ram:BuyerOrderReferencedDocument/ram:IssuerAssignedID", ns)
-    if not buyer_ref and not po_ref:
-        rep.error("BR-DE-15",
-                  "BuyerReference (BT-10) oder PurchaseOrderReference (BT-13) fehlt",
-                  "Nach deutscher Regel BR-DE-15 muss mindestens eine dieser Referenzen "
-                  "gesetzt sein. Buchhaltungssysteme wie DATEV verwerfen die Rechnung sonst.")
-    elif buyer_ref:
-        rep.ok("BR-DE-15", f"BuyerReference: {buyer_ref}")
-    else:
-        rep.ok("BR-DE-15", f"PurchaseOrderReference: {po_ref}")
+    if buyer_ref:
+        rep.ok("BT-10", f"BuyerReference: {buyer_ref}")
+    elif xrechnung:
+        rep.error("BR-DE-15", "BuyerReference / Leitweg-ID (BT-10) fehlt",
+                  "Bei XRechnung ist diese Angabe Pflicht.")
 
     # --- BR-11 / BR-CL-14: Empfänger-Adresse + Länder-Code ---
     buyer_addr = _all(root, f"{agr}/ram:BuyerTradeParty/ram:PostalTradeAddress", ns)
@@ -343,16 +332,16 @@ def _validate_cii(root, rep: ValidationReport, pdf_a3: Optional[bool] = None) ->
             rep.warn("BR-CL-14", f"Empfänger-Länderkennzeichen unbekannt: {buyer_country}")
         else:
             rep.ok("BR-11", f"Empfänger-Land: {buyer_country}")
-        # BR-DE-26 / BR-DE-16: Empfänger-Straße, PLZ, Ort
+        # Empfänger-Straße, PLZ, Ort
         b_street = _text(root, f"{agr}/ram:BuyerTradeParty/ram:PostalTradeAddress/ram:LineOne", ns)
         b_pc = _text(root, f"{agr}/ram:BuyerTradeParty/ram:PostalTradeAddress/ram:PostcodeCode", ns)
         b_city = _text(root, f"{agr}/ram:BuyerTradeParty/ram:PostalTradeAddress/ram:CityName", ns)
         if not b_street:
-            rep.error("BR-DE-16", "Empfänger-Straße (BT-50) fehlt")
+            anschrift_fehlt("Empfänger-Straße (BT-50) fehlt")
         if not b_pc:
-            rep.error("BR-DE-17", "Empfänger-PLZ (BT-53) fehlt")
+            anschrift_fehlt("Empfänger-PLZ (BT-53) fehlt", "BR-DE-9")
         if not b_city:
-            rep.error("BR-DE-18", "Empfänger-Ort (BT-52) fehlt")
+            anschrift_fehlt("Empfänger-Ort (BT-52) fehlt", "BR-DE-8")
 
     # --- BR-13: Netto-Gesamt (BT-109) ---
     sums = f"{settle}/ram:SpecifiedTradeSettlementHeaderMonetarySummation"
@@ -427,12 +416,10 @@ def _validate_cii(root, rep: ValidationReport, pdf_a3: Optional[bool] = None) ->
             qty_val = _decimal(qty_el[0].text or "")
             if qty_val is None:
                 rep.error("BR-22", f"Position {i} ({item_name}): Menge nicht numerisch")
-            # BR-23 / BR-CL-23 Mengeneinheit
+            # BR-23 Mengeneinheit. Ob der Code gültig ist (BR-CL-23), prüfen die offiziellen Regeln.
             unit = qty_el[0].get("unitCode", "")
             if not unit:
                 rep.error("BR-23", f"Position {i} ({item_name}): Mengeneinheit (BT-130) fehlt")
-            elif unit not in _UNIT_CODES:
-                rep.warn("BR-CL-23", f"Position {i}: Mengeneinheit '{unit}' nicht in UN/CEFACT Rec 20")
         # BR-26 Netto-Einzelpreis
         unit_price_str = _text(item,
             "ram:SpecifiedLineTradeAgreement/ram:NetPriceProductTradePrice/ram:ChargeAmount", ns)
@@ -565,33 +552,38 @@ def _validate_cii(root, rep: ValidationReport, pdf_a3: Optional[bool] = None) ->
                           "Nach ISO 13616 mod-97. Vertippt?")
             else:
                 rep.ok("BR-61", f"IBAN: {iban} (Prüfsumme ✓)")
-        else:
+        elif zahlungsarten(root) & UEBERWEISUNG:
             rep.warn("BR-61", "IBAN (BT-84) fehlt")
 
-    # --- BR-DE-24: Fälligkeitsdatum ---
+    # --- BR-CO-25: Fälligkeitsdatum oder Zahlungsbedingungen ---
     due_date = _text(root, f"{settle}/ram:SpecifiedTradePaymentTerms/ram:DueDateDateTime/udt:DateTimeString", ns)
     payment_terms = _text(root, f"{settle}/ram:SpecifiedTradePaymentTerms/ram:Description", ns)
     if not due_date and not payment_terms:
-        rep.warn("BR-DE-24", "Weder Fälligkeitsdatum noch Zahlungsbedingungen",
-                 "Für Rechnungen über 150 € sollten Zahlungsbedingungen angegeben sein.")
+        rep.warn("BR-CO-25", "Weder Fälligkeitsdatum noch Zahlungsbedingungen",
+                 "Bei einem offenen Betrag muss eine der beiden Angaben vorhanden sein.")
     elif due_date and len(due_date) == 8:
         y, m, d = due_date[:4], due_date[4:6], due_date[6:8]
-        rep.ok("BR-DE-24", f"Fällig: {d}.{m}.{y}")
+        rep.ok("BR-CO-25", f"Fällig: {d}.{m}.{y}")
 
-    # --- BR-DE-14: Leistungs- / Lieferdatum ---
+    # --- § 14 UStG: Leistungs- / Lieferdatum ---
     delivery_date = _text(root,
         f"{tx}/ram:ApplicableHeaderTradeDelivery/ram:ActualDeliverySupplyChainEvent/ram:OccurrenceDateTime/udt:DateTimeString",
         ns)
     period_start = _text(root,
         f"{settle}/ram:BillingSpecifiedPeriod/ram:StartDateTime/udt:DateTimeString", ns)
     if not delivery_date and not period_start:
-        rep.error("BR-DE-14",
-                  "Leistungsdatum (BT-72) oder Leistungs-Zeitraum (BG-14) fehlt",
-                  "§ 14 Abs. 4 Nr. 6 UStG: Zeitpunkt der Leistungserbringung ist Pflichtangabe. "
-                  "DATEV u.a. lehnen die Rechnung sonst ab.")
+        rep.warn("§ 14 UStG",
+                 "Leistungsdatum (BT-72) oder Leistungs-Zeitraum (BG-14) fehlt",
+                 "Der Zeitpunkt der Leistung ist nach § 14 Abs. 4 Nr. 6 UStG Pflichtangabe. "
+                 "Er kann auch bei den Positionen oder in einem Hinweistext stehen, das prüft die App nicht.")
     elif delivery_date and len(delivery_date) == 8:
         y, m, d = delivery_date[:4], delivery_date[4:6], delivery_date[6:8]
-        rep.ok("BR-DE-14", f"Leistungsdatum: {d}.{m}.{y}")
+        rep.ok("§ 14 UStG", f"Leistungsdatum: {d}.{m}.{y}")
+    elif len(period_start) == 8:
+        period_end = _text(root,
+            f"{settle}/ram:BillingSpecifiedPeriod/ram:EndDateTime/udt:DateTimeString", ns)
+        tage = [f"{t[6:8]}.{t[4:6]}.{t[:4]}" for t in (period_start, period_end) if len(t) == 8]
+        rep.ok("§ 14 UStG", "Leistungszeitraum: " + " – ".join(tage))
 
 
 def _validate_ubl(root, rep: ValidationReport) -> None:
@@ -617,9 +609,10 @@ def _validate_ubl(root, rep: ValidationReport) -> None:
 
     buyer_ref = _text(root, "cbc:BuyerReference", ns)
     if buyer_ref:
-        rep.ok("BR-DE-15", f"BuyerReference: {buyer_ref}")
-    else:
-        rep.warn("BR-DE-15", "BuyerReference (BT-10) fehlt")
+        rep.ok("BT-10", f"BuyerReference: {buyer_ref}")
+    elif _ist_xrechnung(_text(root, "cbc:CustomizationID", ns)):
+        rep.error("BR-DE-15", "BuyerReference / Leitweg-ID (BT-10) fehlt",
+                  "Bei XRechnung ist diese Angabe Pflicht.")
 
     # Beträge
     for bt, xp in [
@@ -639,10 +632,9 @@ def _run_official_schematron(xml_bytes: bytes, rep: ValidationReport,
     """Führt die offiziellen EN-16931-Schematron-Regeln aus - gleicher
     Regelsatz, den die KoSIT-Validator-Konfiguration für XRechnung nutzt.
     Diese ~200 Regeln liegen als vorkompilierte XSLT-Datei bei und werden
-    mit lxml direkt lokal ausgeführt - KEINE Daten verlassen den Rechner.
+    mit Saxon direkt lokal ausgeführt - KEINE Daten verlassen den Rechner.
     """
-    from pathlib import Path as _Path
-    rules_dir = _Path(__file__).parent / "validation_rules"
+    rules_dir = Path(__file__).parent / "validation_rules"
     xslt_file = rules_dir / ("cii-en16931.xslt" if kind == "cii" else "ubl-en16931.xslt")
     if not xslt_file.exists():
         rep.warn("Schematron",
@@ -651,10 +643,10 @@ def _run_official_schematron(xml_bytes: bytes, rep: ValidationReport,
                  "Prüfung: XSLT-Datei bereitstellen.")
         return
     try:
-        xslt_doc = etree.parse(str(xslt_file))
-        transform = etree.XSLT(xslt_doc)
-        xml_doc = etree.fromstring(xml_bytes)
-        result = transform(xml_doc)
+        # Von lxml gelesen und ohne DOCTYPE weitergegeben: So lädt Saxon aus einer
+        # fremden Rechnung keine externen Dateien oder Adressen nach.
+        xml = etree.tostring(etree.fromstring(xml_bytes), encoding="unicode")
+        result = etree.fromstring(transformiere(xml, xslt_file))
     except Exception as e:
         rep.warn("Schematron", "Offizielle Schematron-Prüfung konnte nicht laufen",
                  f"{type(e).__name__}: {e}")
@@ -719,6 +711,20 @@ def validate_einvoice_xml(xml_bytes: bytes,
                   "Nur ZUGFeRD/Factur-X (CrossIndustryInvoice) und "
                   "UBL/XRechnung (Invoice) werden unterstützt.")
         return rep
+
+    # --- Lastschrift statt Überweisung ---
+    if einzug := lastschrift(root):
+        if einzug.mandat:
+            rep.ok("Zahlung", einzug.text)
+        else:
+            rep.warn("Zahlung", "Lastschrift ohne Mandatsreferenz (BT-89)",
+                     "Ohne Mandatsreferenz lässt sich die Abbuchung schlecht zuordnen.")
+
+    # --- Frei geschriebene Datumsangaben gegen den Leistungszeitraum ---
+    for nr, daten, zeitraum in abweichende_daten(root):
+        rep.warn("Hinweis", f"Position {nr}: Datum außerhalb des Leistungszeitraums ({daten})",
+                 f"Der Leistungszeitraum der Rechnung ist {zeitraum}. Vielleicht ist in der Beschreibung ein alter "
+                 "Text stehen geblieben, oder der Zeitraum stimmt nicht. Die E-Rechnung bleibt formal gültig.")
 
     # --- PDF/A-3 prüfen ---
     if pdf_a3 is True:

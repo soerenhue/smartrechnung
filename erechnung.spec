@@ -18,7 +18,7 @@ hidden += collect_submodules("webview")
 hidden += collect_submodules("playwright")
 hidden += ["fastapi", "starlette", "jinja2", "sqlalchemy", "pydantic",
            "lxml", "lxml.etree", "multipart", "email.mime", "email.mime.text",
-           "segno", "fitz"]
+           "segno", "fitz", "saxonche"]
 
 if sys.platform == "darwin":
     hidden += collect_submodules("objc")
@@ -37,6 +37,7 @@ datas += collect_data_files("starlette")
 datas += collect_data_files("playwright")
 datas += [("app/templates", "app/templates")]
 datas += [("app/validation_rules", "app/validation_rules")]
+datas += [("app/bankleitzahlen.csv", "app")]
 
 # Chromium wird NICHT durch PyInstaller gepackt - PyInstaller versucht
 # sonst Chromium.app selbst zu signieren, was scheitert (Chromium hat
@@ -88,8 +89,8 @@ if sys.platform == "darwin":
         info_plist={
             "CFBundleName": "SmartRechnung",
             "CFBundleDisplayName": "SmartRechnung",
-            "CFBundleShortVersionString": "1.1.0",
-            "CFBundleVersion": "1.1.0",
+            "CFBundleShortVersionString": "1.0.12",
+            "CFBundleVersion": "1.0.12",
             "NSHighResolutionCapable": True,
         },
     )

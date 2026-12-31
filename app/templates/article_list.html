@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Artikel{% endblock %}
+{% block content %}
+<div class="card">
+  <h1>Artikel &amp; Leistungen</h1>
+  <p class="muted">Wiederkehrende Positionen. Im Rechnungsformular wählst du sie aus,
+     Beschreibung, Einheit, Preis und Umsatzsteuer sind dann ausgefüllt.
+     Änderungen hier wirken nicht auf Rechnungen, die es schon gibt.</p>
+  <p><a class="btn" href="/artikel/neu">+ Neuer Artikel</a></p>
+
+  {% if article_list %}
+  <table>
+    <thead><tr>
+      <th>Artikel</th><th>Einheit</th><th class="right">Einzelpreis (netto)</th><th class="right">USt</th><th></th>
+    </tr></thead>
+    <tbody>
+    {% for a in article_list %}
+      <tr>
+        <td><strong>{{ a.name }}</strong>
+          {% if a.description != a.name %}<br><span class="muted" style="white-space:pre-line">{{ a.description }}</span>{% endif %}
+        </td>
+        <td>{{ EINHEITEN.get(a.unit, a.unit) }}</td>
+        <td class="right">{{ a.unit_price|zahl(4, 2) }} €</td>
+        <td class="right">{{ a.tax_rate|zahl(2, 0) }} %</td>
+        <td>
+          <a class="btn btn-secondary" href="/artikel/{{ a.id }}/bearbeiten">Bearbeiten</a>
+          <form method="post" action="/artikel/{{ a.id }}/löschen" style="display:inline"
+                onsubmit="return confirm('Artikel löschen? Bestehende Rechnungen bleiben unverändert.')">
+            <button class="btn btn-secondary" style="color:#dc2626" type="submit">Löschen</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted" style="margin-top:20px">Noch keine Artikel angelegt.</p>
+  {% endif %}
+</div>
+{% endblock %}

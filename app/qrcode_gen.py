@@ -17,6 +17,7 @@ import segno
 from segno.helpers import make_epc_qr
 
 from .models import Invoice
+from .sicherheit import sicherer_dateiname
 
 
 def generate_payment_qr(inv: Invoice, out_dir: Path) -> Optional[str]:
@@ -51,7 +52,7 @@ def generate_payment_qr(inv: Invoice, out_dir: Path) -> Optional[str]:
         return None
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    safe_number = inv.invoice_number.replace("/", "-").replace(" ", "_").replace("\\", "-")
+    safe_number = sicherer_dateiname(inv.invoice_number)
     filename = f"qr-{safe_number}.png"
     try:
         qr.save(str(out_dir / filename), scale=5, border=1,

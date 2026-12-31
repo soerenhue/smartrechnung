@@ -9,6 +9,7 @@
 </div>
 
 {% include "_validation_report.html" %}
+{% include "_abgleich.html" %}
 
 <div class="card">
   <h2 style="margin-top:0">Erkannte Daten</h2>
@@ -18,17 +19,24 @@
     <tr><th>Rechnungsnummer</th><td>{{ rec.invoice_number or '—' }}</td></tr>
     <tr><th>Datum</th><td>{{ rec.issue_date_str or '—' }}</td></tr>
     <tr><th>Empfänger</th><td>{{ rec.buyer_name or '—' }}</td></tr>
-    <tr><th>Netto</th><td>{{ rec.net_total }} {{ rec.currency }}</td></tr>
-    <tr><th>USt</th><td>{{ rec.tax_total }} {{ rec.currency }}</td></tr>
-    <tr><th>Gesamt</th><td><strong>{{ rec.gross_total }} {{ rec.currency }}</strong></td></tr>
+    <tr><th>Netto</th><td>{{ rec.net_total|zahl }} {{ rec.currency }}</td></tr>
+    <tr><th>USt</th><td>{{ rec.tax_total|zahl }} {{ rec.currency }}</td></tr>
+    <tr><th>Gesamt</th><td><strong>{{ rec.gross_total|zahl }} {{ rec.currency }}</strong></td></tr>
+    {% if einzug %}
+    <tr><th>Zahlung</th><td><strong>Wird abgebucht</strong>, bitte nicht überweisen<br>
+      <span class="muted">{{ einzug.text }}</span></td></tr>
+    {% else %}
     <tr><th>IBAN</th><td>{{ rec.iban or '—' }}</td></tr>
+    {% endif %}
     <tr><th>Erhalten am</th><td>{{ rec.received_at.strftime('%d.%m.%Y %H:%M') }}</td></tr>
     <tr><th>Datei</th><td>{{ rec.original_filename }}</td></tr>
   </table>
 
   <p style="margin-top:20px">
-    {% if rec.pdf_path %}<a class="btn" href="/eingang/{{ rec.id }}/datei?which=pdf">PDF herunterladen</a>{% endif %}
-    {% if rec.xml_path %}<a class="btn btn-secondary" href="/eingang/{{ rec.id }}/datei?which=xml">XML herunterladen</a>{% endif %}
+    {% if rec.pdf_path %}<button class="btn" type="button"
+            onclick="speichereDatei('/eingang/{{ rec.id }}', '?format=pdf', this)">⬇ PDF speichern &amp; öffnen</button>{% endif %}
+    {% if rec.xml_path %}<button class="btn btn-secondary" type="button"
+            onclick="speichereDatei('/eingang/{{ rec.id }}', '?format=xml', this)">⬇ XML speichern &amp; öffnen</button>{% endif %}
   </p>
 </div>
 

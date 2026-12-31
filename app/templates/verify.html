@@ -7,6 +7,7 @@
 </p>
 
 {% include "_validation_report.html" %}
+{% include "_abgleich.html" %}
 
 <div class="card">
   <h1>Prüfung: Ist das eine gültige E-Rechnung?</h1>
@@ -48,9 +49,9 @@
     <tr><th>Rechnungsdatum</th><td>{{ verify.issue_date or '—' }}</td></tr>
     <tr><th>Absender</th><td>{{ verify.seller_name or '—' }}</td></tr>
     <tr><th>Empfänger</th><td>{{ verify.buyer_name or '—' }}</td></tr>
-    <tr><th>Nettobetrag</th><td>{{ verify.net_total }} {{ verify.currency }}</td></tr>
-    <tr><th>USt-Betrag</th><td>{{ verify.tax_total }} {{ verify.currency }}</td></tr>
-    <tr><th>Gesamtbetrag</th><td><strong>{{ verify.gross_total }} {{ verify.currency }}</strong></td></tr>
+    <tr><th>Nettobetrag</th><td>{{ verify.net_total|zahl }} {{ verify.currency }}</td></tr>
+    <tr><th>USt-Betrag</th><td>{{ verify.tax_total|zahl }} {{ verify.currency }}</td></tr>
+    <tr><th>Gesamtbetrag</th><td><strong>{{ verify.gross_total|zahl }} {{ verify.currency }}</strong></td></tr>
     <tr><th>IBAN</th><td>{{ verify.iban or '—' }}</td></tr>
   </table>
 </div>

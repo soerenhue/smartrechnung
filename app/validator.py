@@ -13,11 +13,12 @@ from __future__ import annotations
 import re
 from decimal import Decimal
 
+from .bank import iban_fehler
+from .adresse import adressfehler
 from .config import Company
 from .schemas import InvoiceIn
 
 
-IBAN_RE = re.compile(r"^[A-Z]{2}\d{2}[A-Z0-9]+$")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
@@ -69,8 +70,7 @@ def check_invoice(data: InvoiceIn, company: Company) -> list[str]:
         errors.append("BR-07: Name des Rechnungsempfängers fehlt (BT-44, § 14 Abs. 4 Nr. 1 UStG)")
 
     # --- BR-11: Empfänger-Adresse ---
-    if not data.buyer_street:
-        errors.append("BR-11: Straße des Empfängers fehlt (BT-50)")
+    errors.extend(adressfehler(data.buyer_extra, data.buyer_street, data.buyer_pobox))
     if not data.buyer_postcode:
         errors.append("BR-11: PLZ des Empfängers fehlt (BT-53)")
     if not data.buyer_city:
@@ -87,6 +87,8 @@ def check_invoice(data: InvoiceIn, company: Company) -> list[str]:
     if not data.delivery_date:
         errors.append("BR-DE-14: Leistungs-/Lieferdatum fehlt - "
                       "nach § 14 Abs. 4 Nr. 6 UStG Pflichtangabe (BT-72)")
+    elif data.delivery_end and data.delivery_end < data.delivery_date:
+        errors.append("BR-29: Das Ende des Leistungszeitraums liegt vor dem Beginn (BT-74)")
 
     # --- BR-16: Mindestens eine Position ---
     if not data.items:
@@ -137,10 +139,8 @@ def check_invoice(data: InvoiceIn, company: Company) -> list[str]:
                     "bitte Reverse-Charge oder USt-Befreiung aktivieren)")
 
     # --- IBAN-Format ---
-    iban = (company.seller_iban or "").replace(" ", "").upper()
-    if iban and not IBAN_RE.match(iban):
-        errors.append(f"BR-61: IBAN '{company.seller_iban}' hat ungültiges Format "
-                      "(erwartet: Länderkürzel + 2 Prüfziffern + Kontonummer)")
+    if iban_fehler(company.seller_iban):
+        errors.append(f"BR-61: IBAN '{company.seller_iban}' in den Firmendaten: {iban_fehler(company.seller_iban)}")
 
     # --- E-Mail des Empfängers (optional, aber wenn gesetzt dann valide) ---
     if getattr(data, "buyer_email", None):

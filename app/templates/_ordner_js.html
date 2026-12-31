@@ -1,0 +1,22 @@
+<p id="ordner_vorschau" role="status" aria-live="polite" style="margin:8px 0;overflow-wrap:anywhere"></p>
+<script>
+// Speicherort mit eingesetztem Datum, berechnet mit derselben Funktion wie beim Speichern
+let ordnerLauf = 0, ordnerUhr = null;
+async function zeigeOrdner() {
+  const lauf = ++ordnerLauf;
+  const feld = document.querySelector('[name=save_folder]');
+  try {
+    const d = await (await fetch('/speicherort-vorschau?' + new URLSearchParams({ pfad: feld.value }))).json();
+    if (lauf !== ordnerLauf) return;  // inzwischen weitergetippt
+    const ziel = document.getElementById('ordner_vorschau');
+    ziel.className = d.ok ? 'ok' : 'err';
+    ziel.textContent = d.ok ? (d.ordner && `Heute: ${d.ordner}`) : d.fehler;
+    feld.setCustomValidity(d.ok ? '' : d.fehler);
+  } catch (e) {}
+}
+document.querySelector('[name=save_folder]').addEventListener('input', () => {
+  clearTimeout(ordnerUhr);
+  ordnerUhr = setTimeout(zeigeOrdner, 150);
+});
+zeigeOrdner();
+</script>

@@ -22,7 +22,7 @@
       <td>{{ r.seller_name or r.original_filename }}</td>
       <td><a href="/eingang/{{ r.id }}">{{ r.invoice_number or 'Details' }}</a></td>
       <td>{{ r.issue_date_str }}</td>
-      <td class="right">{{ r.gross_total }} {{ r.currency }}</td>
+      <td class="right">{{ r.gross_total|zahl }} {{ r.currency }}</td>
       <td style="font-size:0.85rem">
         {% if r.source_kind == 'pdf-hybrid' %}PDF+XML{% elif r.source_kind == 'xml-pure' %}XML{% else %}{{ r.source_kind }}{% endif %}
       </td>

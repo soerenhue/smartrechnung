@@ -99,6 +99,22 @@
           <div><label>Ort *</label>
             <input name="seller_city" required placeholder="Musterstadt"></div>
         </div>
+
+        <details style="margin-top:14px">
+          <summary>GmbH, UG oder AG? Pflichtangaben ergänzen</summary>
+          <p class="muted" style="font-size:0.85rem">Gehören auf Geschäftsbriefe (§ 35a GmbHG, § 80 AktG), nach
+             überwiegender Auffassung auch auf Rechnungen. Du kannst sie später in den Firmendaten eintragen.</p>
+          <div class="grid">
+            <div><label>Geschäftsführer / Vorstand</label>
+              <input name="seller_managers" placeholder="Vor- und Nachname, mehrere mit Komma"></div>
+            <div><label>Sitz der Gesellschaft</label>
+              <input name="seller_seat" placeholder="z.B. Musterstadt"></div>
+            <div><label>Registergericht</label>
+              <input name="seller_register_court" placeholder="z.B. Amtsgericht Musterstadt"></div>
+            <div><label>Registernummer</label>
+              <input name="seller_register_number" placeholder="z.B. HRB 12345"></div>
+          </div>
+        </details>
       </div>
       <div class="wizard-nav">
         <button type="button" class="btn btn-secondary" onclick="wizBack()">← Zurück</button>
@@ -170,6 +186,7 @@
           <div style="grid-column:1/-1"><label>Name deiner Bank</label>
             <input name="seller_bank" placeholder="z.B. Volksbank Musterstadt"></div>
         </div>
+        {% include "_iban_js.html" %}
 
         <div class="hint" style="margin-top:16px">
           <label style="display:flex;align-items:center;gap:10px;cursor:pointer;margin:0">
@@ -217,6 +234,7 @@
           <label>Eigenes Format (für Fortgeschrittene)</label>
           <input name="number_format" id="number_format" value="{year}-{nn:03d}">
           <input type="hidden" name="next_number" id="next_number" value="1">
+          {% include "_nummer_js.html" %}
           <p class="muted" style="font-size:0.8rem">
             Platzhalter: <code>{year}</code> = 2026, <code>{yy}</code> = 26,
             <code>{mm:02d}</code> = 11, <code>{nn:03d}</code> = 001.
@@ -276,6 +294,10 @@
         return;
       }
     }
+    // Ungültige Eingaben (z.B. IBAN) hier zeigen, später wäre das Feld verborgen
+    for (const inp of step.querySelectorAll('input')) {
+      if (!inp.reportValidity()) return;
+    }
     if (wizCurr < wizMax) wizShow(wizCurr + 1);
   }
 
@@ -294,6 +316,7 @@
   function setFormat(label, fmt, next) {
     document.getElementById('number_format').value = fmt;
     document.getElementById('next_number').value = next;
+    zeigeNummer();
     document.querySelectorAll('.wizard-step[data-step="5"] .big-choice').forEach(c => c.classList.remove('selected'));
     label.classList.add('selected');
   }

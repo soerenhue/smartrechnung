@@ -4,7 +4,12 @@
 <meta charset="utf-8">
 <title>Rechnung {{ inv.invoice_number }}</title>
 <style>
-  @page { size: A4; margin: 22mm 20mm; }
+  @page { size: A4; margin: 22mm 20mm;
+    /* Seitenzahl, nur bei mehreren Seiten */
+    @bottom-right { content: "Seite " counter(page) " von " counter(pages);
+                    font: 8pt {{ branding.font_family }}, Helvetica, Arial, sans-serif; color: {{ branding.muted_color }}; }
+  }
+  {% if not mehrseitig %}@page :first { @bottom-right { content: none; } }{% endif %}
   body { font-family: {{ branding.font_family }}, "Helvetica Neue", Helvetica, Arial, "DejaVu Sans", sans-serif;
          font-size: 10pt; color: {{ branding.text_color }}; margin: 0; }
   h1 { font-size: 16pt; font-weight: 500; margin: 0 0 8mm 0; color: {{ branding.primary_color }}; }
@@ -28,25 +33,29 @@
 <div class="top">
   <div>
     <strong>{{ inv.seller_name }}</strong><br>
-    <span style="color:{{ branding.muted_color }}">{{ inv.seller_street }}, {{ inv.seller_postcode }} {{ inv.seller_city }}</span>
+    <span style="color:{{ branding.muted_color }}">{{ inv.seller_street }}, {{ inv.seller_postcode }} {{ inv.seller_city }}
+    {% if inv.seller_contact %}<br>Ansprechpartner: {{ inv.seller_contact }}{% endif %}
+    {% if inv.seller_phone %}<br>Tel. {{ inv.seller_phone }}{% endif %}
+    {% if inv.seller_fax %}<br>Fax {{ inv.seller_fax }}{% endif %}</span>
   </div>
   <div class="right">
     {% if branding.logo_filename %}<img src="{{ branding.logo_filename }}" style="max-height:18mm"><br>{% endif %}
-    USt-IdNr. {{ inv.seller_tax_id }}
+    {% if inv.seller_tax_id %}USt-IdNr. {{ inv.seller_tax_id }}<br>{% endif %}
+    {% if inv.seller_tax_number %}Steuernummer {{ inv.seller_tax_number }}{% endif %}
   </div>
 </div>
 
 <div class="buyer">
   <div style="font-size:8pt;color:{{ branding.muted_color }}">An</div>
   <strong>{{ inv.buyer_name }}</strong><br>
-  {{ inv.buyer_street }}<br>
+  {% for zeile in inv.buyer_address_lines %}{{ zeile }}<br>{% endfor %}
   {{ inv.buyer_postcode }} {{ inv.buyer_city }}
 </div>
 
 <h1>Rechnung {{ inv.invoice_number }}</h1>
 <p style="font-size:9pt;color:{{ branding.muted_color }}">
   Rechnungsdatum: {{ inv.issue_date|date }} ·
-  Leistungsdatum: {{ inv.delivery_date|date }} ·
+  {{ inv.delivery_label }}: {{ inv.delivery_text }} ·
   Fällig: {{ inv.due_date|date }}
 </p>
 
@@ -55,7 +64,7 @@
     <th class="num">Preis</th><th class="num">USt</th><th class="num">Betrag</th></tr></thead>
   <tbody>
   {% for it in items %}
-    <tr><td>{{ it.position }}</td><td>{{ it.description }}</td>
+    <tr><td>{{ it.position }}</td><td style="white-space:pre-line">{{ it.description }}</td>
       <td class="num">{{ it.quantity|qty }}</td>
       <td class="num">{{ it.unit_price|money(inv.currency) }}</td>
       <td class="num">{{ '%.0f'|format(it.tax_rate) }}%</td>
@@ -77,7 +86,8 @@
     Zahlbar bis {{ inv.due_date|date }} auf IBAN {{ inv.seller_iban }}
     {% if inv.seller_bic %}(BIC {{ inv.seller_bic }}){% endif %}.
     Verwendungszweck: {{ inv.invoice_number }}.
-    {% if branding.footer_line_1 %}<br>{{ branding.footer_line_1 }}{% endif %}
+    {% if inv.seller_legal %}<div>{% for k, v in inv.seller_legal %}{{ k }}: {{ v }}{% if not loop.last %} · {% endif %}{% endfor %}</div>{% endif %}
+  {% if branding.footer_line_1 %}<br>{{ branding.footer_line_1 }}{% endif %}
     {% if branding.footer_line_2 %} · {{ branding.footer_line_2 }}{% endif %}
   </div>
   {% if inv.qr_code_filename %}

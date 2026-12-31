@@ -14,16 +14,24 @@ import webbrowser
 from pathlib import Path
 
 
+# Prüfprozess für die EN-16931-Regeln: kein Fenster, kein Server, kein Log
+if __name__ == "__main__" and sys.argv[1:2] == ["--en16931-regeln"]:
+    from app.saxon_prozess import main as _regeln
+    os._exit(_regeln(sys.argv[2:]))
+
+
+from app import datenort
+
+try:
+    _DATEN, _DATEN_FEHLER = datenort.aktuell(), ""
+except datenort.DatenordnerFehlt as e:
+    # Protokoll neben die Merkdatei, bis der Ordner wieder da ist
+    _DATEN, _DATEN_FEHLER = datenort.merkdatei().parent, str(e)
+
+
 def _log_dir() -> Path:
-    if sys.platform.startswith("win"):
-        base = Path(os.environ.get("USERPROFILE", "~")) / "Documents"
-    elif sys.platform == "darwin":
-        base = Path.home() / "Documents"
-    else:
-        base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
-    d = base / "SmartRechnung"
-    d.mkdir(parents=True, exist_ok=True)
-    return d
+    _DATEN.mkdir(parents=True, exist_ok=True)
+    return _DATEN
 
 
 LOG_FILE = _log_dir() / "startup.log"
@@ -171,6 +179,21 @@ def _show_error_window(message: str):
         print(message, file=sys.stderr)
 
 
+def _zeige_datenfehler(text: str) -> None:
+    try:
+        import html
+        import webview
+        webview.create_window("SmartRechnung", width=720, height=380, html=(
+            '<html lang="de"><meta charset="utf-8"><body style="font:16px/1.55 sans-serif;padding:24px">'
+            "<h2>Datenordner nicht gefunden</h2>"
+            f'<p style="overflow-wrap:anywhere">{html.escape(text)}</p>'
+            "<p>Es wurde nichts verändert.</p></body></html>"))
+        webview.start()
+    except Exception:
+        log(traceback.format_exc())
+        _show_error_window(text)
+
+
 def main() -> int:
     log("=" * 60)
     log(f"SmartRechnung-Start | Python {sys.version} | Platform {sys.platform}")
@@ -202,6 +225,12 @@ def main() -> int:
             except Exception:
                 pass
             return 0
+
+        if _DATEN_FEHLER:
+            log("FEHLER: " + _DATEN_FEHLER)
+            _release_startup_lock()
+            _zeige_datenfehler(_DATEN_FEHLER)
+            return 1
 
         port = _find_free_port()
         log(f"Freier Port: {port}")

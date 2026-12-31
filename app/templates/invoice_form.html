@@ -1,6 +1,8 @@
 {% extends "base.html" %}
 {% block title %}Neue Rechnung{% endblock %}
 {% block content %}
+{% from "_position.html" import position %}
+<template id="zeile">{{ position("__N__", articles, EINHEITEN) }}</template>
 <div class="card">
   <h1>Neue Rechnung</h1>
 
@@ -30,7 +32,22 @@
     <div class="grid">
       <div><label>Rechnungsnummer *</label><input name="invoice_number" value="{{ suggested_number }}" required></div>
       <div><label>Rechnungsdatum *</label><input type="date" name="issue_date" required></div>
-      <div><label>Leistungsdatum *</label><input type="date" name="delivery_date" required></div>
+      <div>
+        <label>Leistung *</label>
+        <select name="delivery_kind" onchange="zeigeZeitraum()">
+          <option value="date">Leistungsdatum</option>
+          <option value="period">Leistungszeitraum</option>
+        </select>
+        <div style="display:flex;gap:8px;align-items:center;margin-top:6px">
+          <input type="date" name="delivery_date" aria-label="Leistungsdatum oder Beginn" required>
+          <span class="zeitraum" hidden>bis</span>
+          <input type="date" name="delivery_end" class="zeitraum" aria-label="Ende des Leistungszeitraums" hidden>
+        </div>
+        <div class="zeitraum" style="margin-top:6px" hidden>
+          <button type="button" class="btn btn-secondary" onclick="setzeMonat(-1)">Letzter Monat</button>
+          <button type="button" class="btn btn-secondary" onclick="setzeMonat(0)">Dieser Monat</button>
+        </div>
+      </div>
       <div><label>Fällig am *</label><input type="date" name="due_date" required></div>
     </div>
 
@@ -38,10 +55,10 @@
     {% if customers %}
     <div style="background:#eff6ff;padding:12px 14px;border-radius:6px;margin-bottom:14px;border-left:3px solid #3b82f6">
       <label><strong>Vorhandenen Kunden auswählen</strong> (oder unten neu eintippen)</label>
-      <select id="customer_select" onchange="loadCustomer(this.value)" style="margin-top:6px">
+      <select id="customer_select" name="customer_id" onchange="loadCustomer(this.value)" style="margin-top:6px">
         <option value="">-- Neuer Kunde (Felder unten ausfuellen) --</option>
         {% for cust in customers %}
-          <option value="{{ cust.id }}">{{ cust.display_name }} ({{ cust.postcode }} {{ cust.city }})</option>
+          <option value="{{ cust.id }}" {% if cust.is_default %}selected{% endif %}>{{ cust.display_name }} ({{ cust.postcode }} {{ cust.city }})</option>
         {% endfor %}
       </select>
     </div>
@@ -49,7 +66,10 @@
 
     <div class="grid">
       <div><label>Firma / Name *</label><input name="buyer_name" required></div>
-      <div><label>Straße + Nr *</label><input name="buyer_street" required></div>
+      <div><label>Adresszusatz (optional, je Zeile eine Angabe)</label>
+        <textarea name="buyer_extra" rows="3" placeholder="c/o, Abteilung, Ansprechpartner"></textarea></div>
+      <div><label>Straße + Nr *</label><input name="buyer_street"></div>
+      <div><label>oder Postfach *</label><input name="buyer_pobox" placeholder="z.B. 12 34 56"></div>
       <div><label>PLZ *</label><input name="buyer_postcode" required></div>
       <div><label>Ort *</label><input name="buyer_city" required></div>
       <div><label>Land</label><input name="buyer_country" value="DE" maxlength="2"></div>
@@ -60,31 +80,17 @@
     <div style="margin-top:8px">
       <label style="display:flex;gap:8px;align-items:center;cursor:pointer;margin:0">
         <input type="checkbox" name="save_customer" value="1" checked style="width:auto;margin:0">
-        <span class="muted">Kunden für später speichern (für naechste Rechnung an denselben)</span>
+        <span class="muted">Kunden für später speichern (für nächste Rechnung an denselben)</span>
+      </label>
+      <label style="display:flex;gap:8px;align-items:center;cursor:pointer;margin:6px 0 0">
+        <input type="checkbox" name="default_customer" value="1" style="width:auto;margin:0">
+        <span class="muted">Als Standard-Empfänger speichern (neue Rechnungen damit vorausfüllen)</span>
       </label>
     </div>
 
     <h3>Positionen</h3>
-    <div id="items">
-      <div class="grid-3" data-row="1">
-        <div><label>Beschreibung *</label><input name="desc_1" required></div>
-        <div><label>Menge</label><input name="qty_1" value="1" type="number" step="0.001"></div>
-        <div><label>Einheit</label>
-          <select name="unit_1">
-            <option value="C62">Stück</option><option value="HUR">Stunde</option>
-            <option value="DAY">Tag</option><option value="MTR">Meter</option>
-            <option value="KGM">kg</option><option value="LTR">Liter</option>
-            <option value="XPP">Pauschal</option>
-          </select>
-        </div>
-        <div><label>Einzelpreis (netto)</label><input name="price_1" value="0" type="number" step="0.0001"></div>
-        <div><label>USt-%</label>
-          <select name="tax_1"><option value="19">19 %</option><option value="7">7 %</option><option value="0">0 %</option></select>
-        </div>
-        <div><button type="button" class="btn btn-secondary" onclick="removeRow(this)">&minus;</button></div>
-      </div>
-    </div>
-    <p><button type="button" class="btn btn-secondary" onclick="addRow()">+ Position hinzufuegen</button></p>
+    <div id="items">{{ position(1, articles, EINHEITEN) }}</div>
+    <p><button type="button" class="btn btn-secondary" onclick="addRow()">+ Position hinzufügen</button></p>
 
     <h3>Weitere Angaben</h3>
     {% if active.tax_regime == 'regular' %}
@@ -121,28 +127,22 @@
 </style>
 
 <script>
+const ARTIKEL = {{ articles|tojson }};
 let n = 1;
 function addRow() {
   n += 1;
-  const html = `
-    <div class="grid-3" data-row="${n}">
-      <div><label>Beschreibung *</label><input name="desc_${n}" required></div>
-      <div><label>Menge</label><input name="qty_${n}" value="1" type="number" step="0.001"></div>
-      <div><label>Einheit</label>
-        <select name="unit_${n}">
-          <option value="C62">Stück</option><option value="HUR">Stunde</option>
-          <option value="DAY">Tag</option><option value="MTR">Meter</option>
-          <option value="KGM">kg</option><option value="LTR">Liter</option>
-          <option value="XPP">Pauschal</option>
-        </select>
-      </div>
-      <div><label>Einzelpreis</label><input name="price_${n}" value="0" type="number" step="0.0001"></div>
-      <div><label>USt-%</label>
-        <select name="tax_${n}"><option value="19">19 %</option><option value="7">7 %</option><option value="0">0 %</option></select>
-      </div>
-      <div><button type="button" class="btn btn-secondary" onclick="removeRow(this)">&minus;</button></div>
-    </div>`;
-  document.getElementById("items").insertAdjacentHTML("beforeend", html);
+  document.getElementById("items").insertAdjacentHTML("beforeend",
+    document.getElementById("zeile").innerHTML.replaceAll("__N__", n));
+}
+// Gewählten Artikel in die Zeile übernehmen, die Menge bleibt
+function loadArticle(sel) {
+  const a = ARTIKEL.find(x => String(x.id) === sel.value);
+  if (!a) return;
+  const row = sel.closest("[data-row]"), feld = f => row.querySelector(`[name^=${f}_]`);
+  feld("desc").value = a.description;
+  feld("unit").value = a.unit;
+  feld("price").value = a.unit_price;
+  feld("tax").value = a.tax_rate;
 }
 function removeRow(btn) {
   const row = btn.closest("[data-row]");
@@ -159,10 +159,32 @@ document.querySelectorAll(".tab").forEach(t => t.addEventListener("click", () =>
   document.getElementById("modeHelpUpload").style.display = isUpload ? "block" : "none";
   document.querySelector("input[name=pdf_file]").required = isUpload;
 }));
-const today = new Date().toISOString().slice(0,10);
+// Datum in Ortszeit, toISOString() läge kurz nach Mitternacht einen Tag daneben
+const iso = d => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(x => String(x).padStart(2, '0')).join('-');
+const datumsfeld = n => document.querySelector(`[name=${n}]`);
+function pruefeZeitraum() {
+  const start = datumsfeld('delivery_date'), ende = datumsfeld('delivery_end');
+  ende.setCustomValidity(!ende.hidden && ende.value && ende.value < start.value
+    ? 'Das Ende liegt vor dem Beginn.' : '');
+}
+function zeigeZeitraum() {
+  const an = datumsfeld('delivery_kind').value === 'period';
+  document.querySelectorAll('.zeitraum').forEach(x => x.hidden = !an);
+  datumsfeld('delivery_end').required = an;
+  pruefeZeitraum();
+}
+function setzeMonat(versatz) {
+  const h = new Date();
+  datumsfeld('delivery_date').value = iso(new Date(h.getFullYear(), h.getMonth() + versatz, 1));
+  datumsfeld('delivery_end').value = iso(new Date(h.getFullYear(), h.getMonth() + versatz + 1, 0));
+  pruefeZeitraum();
+}
+['delivery_date', 'delivery_end'].forEach(n => datumsfeld(n).addEventListener('input', pruefeZeitraum));
+zeigeZeitraum();
+const today = iso(new Date());
 document.querySelector('[name=issue_date]').value = today;
 document.querySelector('[name=delivery_date]').value = today;
-document.querySelector('[name=due_date]').value = new Date(Date.now()+14*86400000).toISOString().slice(0,10);
+document.querySelector('[name=due_date]').value = iso(new Date(Date.now()+14*86400000));
 
 // Kundendaten aus Dropdown ins Formular laden
 async function loadCustomer(id) {
@@ -172,14 +194,21 @@ async function loadCustomer(id) {
     if (!resp.ok) return;
     const d = await resp.json();
     document.querySelector('[name=buyer_name]').value = d.name || '';
+    document.querySelector('[name=buyer_extra]').value = d.extra || '';
     document.querySelector('[name=buyer_street]').value = d.street || '';
+    document.querySelector('[name=buyer_pobox]').value = d.pobox || '';
     document.querySelector('[name=buyer_postcode]').value = d.postcode || '';
     document.querySelector('[name=buyer_city]').value = d.city || '';
     document.querySelector('[name=buyer_country]').value = d.country || 'DE';
     document.querySelector('[name=buyer_tax_id]').value = d.tax_id || '';
     document.querySelector('[name=buyer_email]').value = d.email || '';
     document.querySelector('[name=buyer_reference]').value = d.reference || '';
+    pruefeAdresse();
   } catch(e) {}
 }
+// Standard-Empfänger gleich einsetzen
+const auswahl = document.getElementById('customer_select');
+if (auswahl) loadCustomer(auswahl.value);
 </script>
+{% include "_adresse_js.html" %}
 {% endblock %}

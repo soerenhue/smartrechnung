@@ -1,0 +1,13 @@
+<script>
+// Straße oder Postfach: genau eins von beiden ist Pflicht.
+function pruefeAdresse() {
+  const s = document.querySelector('[name=buyer_street]');
+  const p = document.querySelector('[name=buyer_pobox]');
+  const hatS = !!s.value.trim(), hatP = !!p.value.trim();
+  s.setCustomValidity(hatS || hatP ? '' : 'Bitte Straße oder Postfach eintragen.');
+  p.setCustomValidity(hatS && hatP ? 'Bitte nur Straße oder Postfach eintragen, nicht beides.' : '');
+}
+['buyer_street', 'buyer_pobox'].forEach(n =>
+  document.querySelector(`[name=${n}]`).addEventListener('input', pruefeAdresse));
+pruefeAdresse();
+</script>

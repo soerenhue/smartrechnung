@@ -1,0 +1,28 @@
+<p id="nummer_vorschau" role="status" aria-live="polite" style="margin:8px 0"></p>
+<script>
+// Beispiel zum eingegebenen Format, berechnet mit derselben Funktion wie die echte Nummer
+let vorschauLauf = 0, vorschauUhr = null;
+async function zeigeNummer() {
+  const lauf = ++vorschauLauf;
+  const fmt = document.querySelector('[name=number_format]');
+  const zaehler = document.querySelector('[name=next_number]');
+  try {
+    const resp = await fetch('/rechnungsnummer-vorschau?' +
+      new URLSearchParams({ format: fmt.value, next: zaehler.value || 1 }));
+    const d = await resp.json();
+    if (lauf !== vorschauLauf) return;  // inzwischen weitergetippt
+    const ziel = document.getElementById('nummer_vorschau');
+    ziel.className = d.ok ? 'ok' : 'err';
+    ziel.textContent = d.ok
+      ? `Nächste Rechnung: ${d.beispiele[0]}, danach ${d.beispiele[1]}`
+      : d.fehler;
+    fmt.setCustomValidity(d.ok ? '' : d.fehler);
+  } catch (e) {}
+}
+['number_format', 'next_number'].forEach(n =>
+  document.querySelector(`[name=${n}]`).addEventListener('input', () => {
+    clearTimeout(vorschauUhr);
+    vorschauUhr = setTimeout(zeigeNummer, 150);
+  }));
+zeigeNummer();
+</script>

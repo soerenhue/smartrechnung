@@ -1,0 +1,34 @@
+{# Vergleich des sichtbaren PDFs mit dem XML. Erwartet in context: abgleich (Abgleich oder None) #}
+{% if abgleich %}
+<div class="card" id="abgleich">
+  <h2 style="margin-top:0">Vergleich: PDF und E-Rechnung</h2>
+  {% if not abgleich.lesbar %}
+  <p class="warn"><strong>⚠ Nicht prüfbar.</strong> Das PDF enthält keinen lesbaren Text, z. B. weil es
+     eingescannt oder geschützt ist. Bitte vergleiche die Angaben selbst.</p>
+  {% else %}
+  {% set n = abgleich.abweichungen|length %}
+  {% if n == 0 %}
+  <p class="ok"><strong>✓ PDF und E-Rechnung stimmen überein.</strong>
+     Alle {{ abgleich.zeilen|length }} geprüften Angaben stehen auch im PDF.</p>
+  {% else %}
+  <p class="warn"><strong>⚠ {{ n }} von {{ abgleich.zeilen|length }} Angaben aus der E-Rechnung
+     {{ 'steht' if n == 1 else 'stehen' }} so nicht im PDF.</strong></p>
+  <p class="muted">Bitte vergleiche sie selbst. Das PDF kann eine Angabe auch nur anders schreiben oder weglassen.</p>
+  {% endif %}
+  <table>
+    <thead><tr><th></th><th>Angabe</th><th>In der E-Rechnung</th></tr></thead>
+    <tbody>
+    {% for z in abgleich.zeilen|sort(attribute='gefunden') %}
+      <tr>
+        <td class="{{ 'ok' if z.gefunden else 'warn' }}">{{ '✓' if z.gefunden else '⚠' }}</td>
+        <td>{{ z.name }}</td>
+        <td>{{ z.wert }}{% if z.fehlt %}<br><span class="warn">Nicht im PDF: {{ z.fehlt }}</span>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p class="muted" style="font-size:0.85rem">Die App sucht jeden Wert der E-Rechnung im Text des PDFs. Ob er dort an der
+     richtigen Stelle steht und ob das PDF weitere Angaben enthält, prüft sie nicht.</p>
+  {% endif %}
+</div>
+{% endif %}

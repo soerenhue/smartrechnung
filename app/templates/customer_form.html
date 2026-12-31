@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Kunde{% endblock %}
+{% block content %}
+<div class="card">
+  <h1>{{ 'Kunde bearbeiten' if cust else 'Neuer Kunde' }}</h1>
+  <form method="post" action="{{ form_action }}">
+    <div class="grid">
+      <div><label>Firma / Name *</label><input name="buyer_name" value="{{ cust.name if cust else '' }}" required></div>
+      <div><label>Adresszusatz (optional, je Zeile eine Angabe)</label>
+        <textarea name="buyer_extra" rows="3" placeholder="c/o, Abteilung, Ansprechpartner">{{ cust.extra if cust else '' }}</textarea></div>
+      <div><label>Straße + Nr *</label><input name="buyer_street" value="{{ cust.street if cust else '' }}"></div>
+      <div><label>oder Postfach *</label><input name="buyer_pobox" value="{{ cust.pobox if cust else '' }}" placeholder="z.B. 12 34 56"></div>
+      <div><label>PLZ *</label><input name="buyer_postcode" value="{{ cust.postcode if cust else '' }}" required></div>
+      <div><label>Ort *</label><input name="buyer_city" value="{{ cust.city if cust else '' }}" required></div>
+      <div><label>Land</label><input name="buyer_country" value="{{ cust.country if cust else 'DE' }}" maxlength="2"></div>
+      <div><label>USt-IdNr. (optional)</label><input name="buyer_tax_id" value="{{ cust.tax_id if cust else '' }}"></div>
+      <div><label>E-Mail (optional)</label><input name="buyer_email" type="email" value="{{ cust.email if cust else '' }}"></div>
+      <div><label>Leitweg-ID / Referenz (B2G)</label><input name="buyer_reference" value="{{ cust.reference if cust else '' }}"></div>
+    </div>
+    <label style="display:flex;gap:8px;align-items:center;cursor:pointer;margin:12px 0">
+      <input type="checkbox" name="is_default" value="1" {% if cust and cust.is_default %}checked{% endif %} style="width:auto;margin:0">
+      <span>Standard-Empfänger: neue Rechnungen damit vorausfüllen</span>
+    </label>
+    <p><button class="btn" type="submit">Speichern</button>
+       <a class="btn btn-secondary" href="/kunden">Abbrechen</a></p>
+  </form>
+</div>
+{% include "_adresse_js.html" %}
+{% endblock %}

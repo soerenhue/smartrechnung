@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import os
+import re
 import sys
 import time
 import tempfile
@@ -21,11 +22,15 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
+import fitz
 from jinja2 import Environment, FileSystemLoader, select_autoescape
+from markupsafe import Markup
 
 from .branding import load_branding
 from .config import Company, DATA_DIR
 from .models import Invoice
+from .sicherheit import sicherer_dateiname
+from .zahlen import zahl
 
 
 # Playwright's sync API kann nicht im FastAPI-asyncio-Loop laufen.
@@ -58,10 +63,7 @@ def _fmt_date(d: date) -> str:
 
 
 def _fmt_qty(v) -> str:
-    q = Decimal(v).normalize()
-    if q == q.to_integral():
-        return str(q.quantize(Decimal("1")))
-    return f"{q:.3f}".rstrip("0").rstrip(".")
+    return zahl(v, 3, 0)
 
 
 def render_invoice_pdf(inv: Invoice, company: Company) -> bytes:
@@ -85,12 +87,29 @@ def render_invoice_pdf(inv: Invoice, company: Company) -> bytes:
     env.filters["qty"] = _fmt_qty
 
     template = env.get_template(template_name)
-    html_text = template.render(inv=inv, items=inv.items, branding=branding)
+    # Schriftnamen stehen in <style>. Dort würde Jinja die Anführungszeichen zu
+    # &#34; machen und der Browser die Angabe verwerfen. Deshalb nur harmlose
+    # Zeichen zulassen und unverändert einsetzen.
+    branding["font_family"] = Markup(re.sub(r'[^\w\s,"\'\-]', "", branding["font_family"]))
+
+    def erzeugen(mehrseitig: bool) -> bytes:
+        return _html_zu_pdf(template.render(inv=inv, items=inv.items, branding=branding,
+                                            mehrseitig=mehrseitig), inv, company)
+
+    pdf_bytes = erzeugen(False)
+    # Eine Vorlage kennt die Zahl der Seiten nicht. Nur wenn es mehrere sind,
+    # bekommt auch die erste Seite eine Seitenzahl.
+    with fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
+        seiten = len(doc)
+    return erzeugen(True) if seiten > 1 else pdf_bytes
+
+
+def _html_zu_pdf(html_text: str, inv: Invoice, company: Company) -> bytes:
     _diag(f"  Jinja-Render fertig, HTML {len(html_text)} Zeichen")
 
     # HTML temporaer in das Assets-Verzeichnis der Firma schreiben, damit
     # relative Pfade (Logo, QR-Code) aufgeloest werden koennen.
-    safe_number = inv.invoice_number.replace("/", "-").replace(" ", "_").replace("\\", "-")
+    safe_number = sicherer_dateiname(inv.invoice_number)
     tmp_html = company.assets_dir / f".invoice_render_{safe_number}.html"
     tmp_html.write_text(html_text, encoding="utf-8")
     _diag(f"  Temp-HTML: {tmp_html}")
@@ -121,10 +140,19 @@ def _render_pdf_in_thread(file_url: str) -> bytes:
     with sync_playwright() as p:
         browser = p.chromium.launch(
             headless=True,
-            args=["--no-sandbox", "--disable-dev-shm-usage"],
+            # Unter Linux fehlt der Sandbox oft das nötige Kernel-Recht.
+            chromium_sandbox=not sys.platform.startswith("linux"),
+            args=["--disable-dev-shm-usage"],
         )
         try:
-            page = browser.new_page()
+            # Eine Rechnung braucht weder JavaScript noch Internet. Lokale
+            # Dateien nur aus dem Ordner der Firma (Logo, QR-Code).
+            page = browser.new_page(java_script_enabled=False)
+            ordner = file_url.rsplit("/", 1)[0] + "/"
+            page.route("**/*", lambda route: (
+                route.continue_()
+                if route.request.url.startswith((ordner, "data:"))
+                else route.abort()))
             page.goto(file_url, wait_until="networkidle", timeout=30000)
             return page.pdf(
                 format="A4",

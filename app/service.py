@@ -14,10 +14,12 @@ from sqlalchemy.orm import Session
 
 from .config import Company
 from .hashing import chain_hash, content_hash, file_sha256
+from .steuer import steuergruppen
 from .models import AuditLog, Invoice, InvoiceItem
 from .pdf import render_invoice_pdf
 from .qrcode_gen import generate_payment_qr
 from .schemas import InvoiceIn
+from .sicherheit import freier_stamm, sicherer_dateiname
 from .zugferd import build_xml, embed_xml_in_pdf
 
 
@@ -29,26 +31,45 @@ class SellerNotConfiguredError(RuntimeError):
     pass
 
 
+def _fixed(value, places: int) -> str:
+    """Zahl mit fester Stellenzahl, genau so, wie SQLAlchemy sie aus SQLite
+    zurückliest. Sonst ergibt die Eingabe "3" einen anderen Hash als der
+    gespeicherte Wert "3.000", und verify_chain meldet eine Manipulation."""
+    return f"{float(value):.{places}f}"
+
+
 def _invoice_payload(inv: Invoice) -> dict:
+    # Zeitraum, Zusatz, Postfach, Kontakt und Register nur, wenn vorhanden: So bleiben
+    # die Hashes von Rechnungen aus älteren Versionen gültig.
+    recht = {k: v for k, v in (("contact", inv.seller_contact), ("phone", inv.seller_phone),
+                               ("fax", inv.seller_fax), ("managers", inv.seller_managers), ("seat", inv.seller_seat),
+                               ("register_court", inv.seller_register_court),
+                               ("register_number", inv.seller_register_number)) if v}
+    zeitraum = {"delivery_end": inv.delivery_end} if inv.delivery_end else {}
+    adresse = {k: v for k, v in (("extra", inv.buyer_extra), ("pobox", inv.buyer_pobox)) if v}
+    # Die Stellenzahlen entsprechen den Numeric-Spalten in models.py.
     return {
         "number": inv.invoice_number,
         "issue_date": inv.issue_date,
-        "delivery_date": inv.delivery_date,
+        "delivery_date": inv.delivery_date, **zeitraum,
         "due_date": inv.due_date,
         "currency": inv.currency,
-        "seller": {"name": inv.seller_name, "tax_id": inv.seller_tax_id, "iban": inv.seller_iban},
+        "seller": {"name": inv.seller_name, "tax_id": inv.seller_tax_id, "iban": inv.seller_iban, **recht},
         "buyer": {
             "name": inv.buyer_name, "street": inv.buyer_street,
             "postcode": inv.buyer_postcode, "city": inv.buyer_city,
             "country": inv.buyer_country, "tax_id": inv.buyer_tax_id,
-            "reference": inv.buyer_reference,
+            "reference": inv.buyer_reference, **adresse,
         },
         "items": [
-            {"pos": it.position, "description": it.description, "quantity": it.quantity,
-             "unit": it.unit, "unit_price": it.unit_price, "tax_rate": it.tax_rate}
+            {"pos": it.position, "description": it.description, "quantity": _fixed(it.quantity, 3),
+             "unit": it.unit, "unit_price": _fixed(it.unit_price, 4),
+             "tax_rate": _fixed(it.tax_rate, 2)}
             for it in inv.items
         ],
-        "net_total": inv.net_total, "tax_total": inv.tax_total, "gross_total": inv.gross_total,
+        "net_total": _fixed(inv.net_total, 2),
+        "tax_total": _fixed(inv.tax_total, 2),
+        "gross_total": _fixed(inv.gross_total, 2),
     }
 
 
@@ -72,7 +93,7 @@ def _build_invoice_entity(data: InvoiceIn, company: Company) -> Invoice:
         company_slug=company.slug,
         invoice_number=data.invoice_number,
         issue_date=data.issue_date,
-        delivery_date=data.delivery_date,
+        delivery_date=data.delivery_date, delivery_end=data.delivery_end,
         due_date=data.due_date,
         currency=data.currency,
         seller_name=company.seller_name, seller_street=company.seller_street,
@@ -81,15 +102,24 @@ def _build_invoice_entity(data: InvoiceIn, company: Company) -> Invoice:
         seller_tax_number=company.seller_tax_number, seller_email=company.seller_email,
         seller_iban=company.seller_iban, seller_bic=company.seller_bic,
         seller_bank=company.seller_bank,
+        seller_contact=(company.seller_contact or "").strip(),
+        seller_phone=(company.seller_phone or "").strip(),
+        seller_fax=(company.seller_fax or "").strip(),
+        seller_managers=(company.seller_managers or "").strip(),
+        seller_seat=(company.seller_seat or "").strip(),
+        seller_register_court=(company.seller_register_court or "").strip(),
+        seller_register_number=(company.seller_register_number or "").strip(),
         buyer_name=data.buyer_name, buyer_street=data.buyer_street,
+        buyer_extra=data.buyer_extra, buyer_pobox=data.buyer_pobox,
         buyer_postcode=data.buyer_postcode, buyer_city=data.buyer_city,
         buyer_country=data.buyer_country, buyer_tax_id=data.buyer_tax_id,
         buyer_email=data.buyer_email, buyer_reference=data.buyer_reference,
         notes=data.notes, payment_terms=data.payment_terms,
+        # Muss vor dem XML feststehen, davon hängt die Steuerkategorie ab
+        tax_regime=company.tax_regime, reverse_charge=data.reverse_charge,
     )
 
     net_total = Decimal("0")
-    tax_total = Decimal("0")
     for i, it in enumerate(data.items, start=1):
         line = InvoiceItem(
             position=i, description=it.description, quantity=it.quantity,
@@ -97,8 +127,8 @@ def _build_invoice_entity(data: InvoiceIn, company: Company) -> Invoice:
         )
         inv.items.append(line)
         net_total += line.net_amount
-        tax_total += line.tax_amount
     inv.net_total = net_total.quantize(Decimal("0.01"))
+    tax_total = sum((g.tax for g in steuergruppen(inv.items)), Decimal("0"))
     inv.tax_total = tax_total.quantize(Decimal("0.01"))
     inv.gross_total = (net_total + tax_total).quantize(Decimal("0.01"))
     return inv
@@ -128,7 +158,7 @@ def _finalize(db: Session, inv: Invoice, company: Company, pdf_bytes: bytes) -> 
 
     year_dir = company.dir / "invoices" / str(inv.issue_date.year)
     year_dir.mkdir(parents=True, exist_ok=True)
-    safe_number = inv.invoice_number.replace("/", "-").replace(" ", "_").replace("\\", "-")
+    safe_number = freier_stamm(year_dir, sicherer_dateiname(inv.invoice_number), (".pdf", ".xml"))
     pdf_path = year_dir / f"{safe_number}.pdf"
     xml_path = year_dir / f"{safe_number}.xml"
 
@@ -179,37 +209,10 @@ def _maybe_make_qr(inv: Invoice, company: Company) -> None:
         inv.qr_code_filename = filename
 
 
-def _try_render_from_pdf_template(inv: Invoice, company: Company) -> bytes | None:
-    """Versucht, die Rechnung direkt auf die hochgeladene Original-PDF-Vorlage
-    zu rendern (pixel-perfekt). Gibt bytes zurück, wenn erfolgreich,
-    sonst None - dann fällt der Aufrufer auf HTML-Rendering zurück."""
-    template_path = company.assets_dir / "vorlage-original.pdf"
-    if not template_path.exists():
-        return None
-    try:
-        from .pdf_template_renderer import render_invoice_pdf_from_template
-    except Exception:
-        return None
-    try:
-        template_bytes = template_path.read_bytes()
-        qr_png = None
-        if inv.qr_code_filename:
-            qr_path = company.assets_dir / inv.qr_code_filename
-            if qr_path.exists():
-                qr_png = qr_path.read_bytes()
-        return render_invoice_pdf_from_template(template_bytes, inv, qr_png)
-    except Exception:
-        return None
-
-
 def create_invoice(db: Session, data: InvoiceIn, company: Company) -> Invoice:
     inv = _build_invoice_entity(data, company)
     _maybe_make_qr(inv, company)
-    # Erst 1:1-Vorlagen-Renderer versuchen (falls Firma eine PDF-Vorlage
-    # hochgeladen hat), sonst Standard-HTML→PDF.
-    pdf_bytes = _try_render_from_pdf_template(inv, company)
-    if pdf_bytes is None:
-        pdf_bytes = render_invoice_pdf(inv, company)
+    pdf_bytes = render_invoice_pdf(inv, company)
     return _finalize(db, inv, company, pdf_bytes)
 
 

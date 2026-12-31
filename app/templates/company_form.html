@@ -35,6 +35,31 @@
       <div><label>Ort *</label>
         <input name="seller_city" required value="{{ company.seller_city if company else '' }}"></div>
     </div>
+
+    <h3>Kontakt für Rückfragen</h3>
+    <p class="muted">Freiwillig. Steht auf der Rechnung, Ansprechpartner und Telefon auch in der E-Rechnung.</p>
+    <div class="grid">
+      <div><label>Ansprechpartner</label>
+        <input name="seller_contact" value="{{ company.seller_contact if company else '' }}" placeholder="Vor- und Nachname"></div>
+      <div><label>Telefon</label>
+        <input name="seller_phone" value="{{ company.seller_phone if company else '' }}" placeholder="z.B. +49 30 1234567"></div>
+      <div><label>Telefax</label>
+        <input name="seller_fax" value="{{ company.seller_fax if company else '' }}" placeholder="z.B. +49 30 1234568"></div>
+    </div>
+
+    <h3>Angaben zur Gesellschaft</h3>
+    <p class="muted">Pflicht auf Geschäftsbriefen von GmbH, UG und AG (§ 35a GmbHG, § 80 AktG). Dazu gehören nach
+       überwiegender Auffassung auch Rechnungen. Einzelunternehmen und Freiberufler lassen die Felder leer.</p>
+    <div class="grid">
+      <div><label>Geschäftsführer / Vorstand</label>
+        <input name="seller_managers" value="{{ company.seller_managers if company else '' }}" placeholder="Vor- und Nachname, mehrere mit Komma"></div>
+      <div><label>Sitz der Gesellschaft</label>
+        <input name="seller_seat" value="{{ company.seller_seat if company else '' }}" placeholder="z.B. Musterstadt"></div>
+      <div><label>Registergericht</label>
+        <input name="seller_register_court" value="{{ company.seller_register_court if company else '' }}" placeholder="z.B. Amtsgericht Musterstadt"></div>
+      <div><label>Registernummer</label>
+        <input name="seller_register_number" value="{{ company.seller_register_number if company else '' }}" placeholder="z.B. HRB 12345"></div>
+    </div>
   </div>
 
   <div class="card">
@@ -69,6 +94,7 @@
       <div><label>Bank</label>
         <input name="seller_bank" value="{{ company.seller_bank if company else '' }}"></div>
     </div>
+    {% include "_iban_js.html" %}
 
     <div style="margin-top:14px;background:#f0f9ff;padding:10px 14px;border-radius:6px;border-left:3px solid #3b82f6">
       <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin:0" id="smtp">
@@ -88,16 +114,17 @@
 
   <div class="card">
     <h2 style="margin-top:0">4. Rechnungsnummern</h2>
-    <p class="muted">Du bestimmst das Format - der Zaehler laeuft automatisch.
+    <p class="muted">Du bestimmst das Format - der Zähler läuft automatisch.
        Platzhalter: <code>{year}</code> = 2026, <code>{yy}</code> = 26,
        <code>{mm:02d}</code> = 11, <code>{nn:03d}</code> = 001, 002, ...</p>
     <div class="grid">
       <div><label>Format</label>
         <input name="number_format" value="{{ company.number_format if company else '{year}-{nn:03d}' }}"
                placeholder="{year}-{nn:03d}"></div>
-      <div><label>Naechste Nummer (Zaehler)</label>
+      <div><label>Nächste Nummer (Zähler)</label>
         <input type="number" min="1" name="next_number" value="{{ company.next_number if company else 1 }}"></div>
     </div>
+    {% include "_nummer_js.html" %}
     <p class="muted">Beispiele:
        <code>{year}-{nn:03d}</code> &rarr; <strong>2026-001</strong>,
        <code>RE-{yy}{mm:02d}-{nn:04d}</code> &rarr; <strong>RE-2611-0001</strong>,
@@ -113,7 +140,13 @@
        Leer lassen = Standard-Downloads-Ordner wird verwendet.</p>
     <label>Ordner-Pfad</label>
     <input name="save_folder" value="{{ company.save_folder }}"
-           placeholder="z.B. /Users/name/Documents/Rechnungen oder C:\Users\name\Rechnungen\2026">
+           placeholder="z.B. ~/Documents/Rechnungen/{year} oder C:\Users\name\Rechnungen\{year}">
+    {% include "_ordner_js.html" %}
+    <p class="muted">Diese Platzhalter kannst du einsetzen:
+       <code>{year}</code> &rarr; <strong>2026</strong>,
+       <code>{yy}</code> &rarr; <strong>26</strong>,
+       <code>{mm:02d}</code> &rarr; <strong>01</strong> bis <strong>12</strong>.
+       Es zählt das Rechnungsdatum, beim GoBD-Export der heutige Tag.</p>
     <p class="muted" style="font-size:0.8rem">
       Beispiele:<br>
       macOS: <code>/Users/{{ company.slug }}/Documents/Rechnungen</code><br>
@@ -140,7 +173,8 @@
       <div><label>Benutzer / E-Mail-Adresse</label>
         <input name="smtp_user" value="{{ company.smtp_user }}" placeholder="du@domain.de"></div>
       <div><label>Passwort (bei Gmail: App-Passwort)</label>
-        <input type="password" name="smtp_pass" value="{{ company.smtp_pass }}"></div>
+        <input type="password" name="smtp_pass" value="" autocomplete="new-password"
+               placeholder="{{ 'gespeichert, leer lassen = unverändert' if company and company.smtp_pass else '' }}"></div>
       <div><label>Absender-Name</label>
         <input name="smtp_from_name" value="{{ company.smtp_from_name }}"
                placeholder="z.B. Max Mustermann GmbH"></div>
@@ -163,11 +197,11 @@
   </div>
 
   <div class="card" style="background:#f0f9ff;border-color:#60a5fa">
-    <h2 style="margin-top:0">5. Rechnungsvorlage aus bestehender PDF importieren</h2>
+    <h2 style="margin-top:0">5. Design aus bestehender PDF übernehmen</h2>
     <p class="muted">Du hast schon eine Rechnung in deinem Wunsch-Layout? Lade sie als PDF hoch -
-       die App extrahiert Logo, Farben und Layout automatisch und baut daraus eine Vorlage.
-       Danach sehen alle neuen Rechnungen wie deine alte aus.</p>
-    <p><a class="btn" href="/firmen/{{ company.slug }}/vorlage-aus-pdf">PDF-Rechnung hochladen und Vorlage erstellen</a></p>
+       die App übernimmt Logo, Farben und Schrift. Der Aufbau der Rechnung bleibt der
+       der gewählten Vorlage.</p>
+    <p><a class="btn" href="/firmen/{{ company.slug }}/vorlage-aus-pdf">PDF-Rechnung hochladen</a></p>
   </div>
 
   <div class="card">

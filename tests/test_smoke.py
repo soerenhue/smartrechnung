@@ -24,7 +24,7 @@ def test_create_invoice(tmp_data):
         "display_name": "Test GmbH", "seller_name": "Test GmbH",
         "seller_street": "Str 1", "seller_postcode": "10115", "seller_city": "Berlin",
         "seller_email": "x@x.de", "seller_tax_id": "DE999999999",
-        "seller_iban": "DE00000000000000000000", "tax_regime": "regular",
+        "seller_iban": "DE89370400440532013000", "tax_regime": "regular",
         "number_format": "{year}-{nn:03d}", "next_number": 1,
     })
     assert c.is_configured()
@@ -54,5 +54,24 @@ def test_create_invoice(tmp_data):
         # Zweite Rechnung mit automatischer nachgezogener Nummer
         c2 = config.get_company(c.slug)
         assert c2.next_number == 2
+
+        # Kette bleibt gültig bei krummen Mengen und mehr Stellen als in der DB
+        data2 = data.model_copy(update={
+            "invoice_number": c2.format_next_number(),
+            "items": [
+                InvoiceItemIn(description="Material", quantity=Decimal("1.5"),
+                              unit="C62", unit_price=Decimal("0.12345"), tax_rate=Decimal("7")),
+                InvoiceItemIn(description="Fahrt", quantity=Decimal("2.0005"),
+                              unit="C62", unit_price=Decimal("33.3"), tax_rate=Decimal("19.0")),
+            ],
+        })
+        inv2 = service.create_invoice(sess, data2, c2)
+        sess.expire_all()
+        assert service.verify_chain(sess, c2) == []
+
+        # Eine nachträgliche Änderung muss auffallen
+        inv2.items[0].quantity = Decimal("2.5")
+        sess.commit()
+        assert {i["invoice"] for i in service.verify_chain(sess, c2)} == {inv2.invoice_number}
     finally:
         sess.close()
